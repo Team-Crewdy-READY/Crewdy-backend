@@ -32,6 +32,7 @@ Closes team-study-READY/Crewdy-toeic-docs#
 
 ```
 실행:
+Swagger (API를 만들거나 바꿨을 때): 성공 1번 → / 실패 1번(401·403·404·409 중 해당하는 것) →
 미검증 (이유):
 ```
 

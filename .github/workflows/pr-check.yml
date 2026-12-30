@@ -24,7 +24,7 @@ jobs:
         run: |
           re='^(feat|fix|docs|refactor|test|chore|design)(\([a-z0-9,-]+\))?: .+'
           if ! [[ "$TITLE" =~ $re ]]; then
-            echo "::error::PR 제목은 '종류(범위): 요약 (#이슈)' 형식이어야 합니다. 예: feat(be): 문제 풀이와 채점 (#12)"; exit 1
+            echo "::error::PR 제목은 '종류(범위): 요약 (#이슈)' 형식이어야 합니다. 예: feat(be): 문제 풀이와 채점 (Crewdy-toeic-docs#12)"; exit 1
           fi
       - name: main에는 develop 릴리스 PR만 (CONTRIBUTING 2-2, D-011)
         if: github.event.pull_request.base.ref == 'main'
@@ -87,9 +87,9 @@ jobs:
         run: |
           files=$(git -c core.quotepath=false diff --name-only "$BASE_SHA...$HEAD_SHA")
           has() { printf '%s\n' "$files" | grep -Eq "$1"; }
-          docs=0; printf '%s' "$BODY" | perl -0pe 's/<!--.*?-->//gs' | grep -Eq 'Crewdy-toeic-docs/(pull/[0-9]+|commit/[0-9a-f]{7,40})' && docs=1
+          docs=0; printf '%s' "$BODY" | perl -0pe 's/<!--.*?-->//gs' | grep -Eq 'github\.com/team-study-READY/Crewdy-toeic-docs/(pull/[0-9]+|commit/[0-9a-f]{7,40})' && docs=1
           if has '^src/main/resources/db/migration/' && [ $docs -eq 0 ]; then
-            echo "::error::마이그레이션이 바뀌었는데 본문에 docs 레포의 PR이나 커밋 주소가 없습니다 (CONTRIBUTING 3장)."; exit 1
+            echo "::error::마이그레이션이 바뀌었는데 본문에 docs 레포의 PR이나 커밋 주소(https://github.com/team-study-READY/Crewdy-toeic-docs/pull/번호)가 없습니다 (CONTRIBUTING 3장)."; exit 1
           fi
           if has '^src/main/java/.*(Controller\.java|/dto/|ErrorCode\.java)' && [ $docs -eq 0 ]; then
             echo "::warning::Controller·DTO·ErrorCode가 바뀌었는데 본문에 docs 레포의 주소가 없습니다. 요청·응답이 달라졌다면 문서도 고치세요."
