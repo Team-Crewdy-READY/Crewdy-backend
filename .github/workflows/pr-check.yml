@@ -78,6 +78,7 @@ jobs:
           echo "AI 표기 없음"
       - name: 문서 동기화 (CONTRIBUTING 3장)
         # 문서가 다른 레포에 있어 같은 PR에서 볼 수 없다. 대신 본문에 docs 레포의 PR이나 커밋 주소를 적게 한다.
+        # docs 레포의 #123에서 정할 때까지의 임시 방식이다. 주소의 내용이 맞는지는 리뷰어가 본다.
         if: github.event.pull_request.base.ref != 'main'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
