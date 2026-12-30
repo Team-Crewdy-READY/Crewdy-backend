@@ -1,0 +1,21 @@
+# 개발용 MySQL. 관측 서버는 Crewdy-toeic-monitoring의 compose.yml로 켠다 (D-077).
+services:
+  mysql:
+    image: mysql:9.7
+    command: --character-set-server=utf8mb4 --default-time-zone=+00:00
+    environment:
+      MYSQL_DATABASE: toeic
+      MYSQL_USER: ${SPRING_DATASOURCE_USERNAME}
+      MYSQL_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"   # 이 PC에서만
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  mysql-data:
