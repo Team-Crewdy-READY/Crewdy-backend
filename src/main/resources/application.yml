@@ -5,8 +5,8 @@ spring:
     import: "optional:file:.env[.properties]"   # 개발 PC의 .env. 없으면 환경 변수를 쓴다
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/toeic}
-    username: ${SPRING_DATASOURCE_USERNAME:}
-    password: ${SPRING_DATASOURCE_PASSWORD:}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:
