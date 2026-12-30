@@ -17,7 +17,7 @@ import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyP
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 /**
- * 원본은 docs 레포의 코드컨벤션_BE 1장이다.
+ * 부를 수 있는 영역의 표는 docs 레포의 코드컨벤션_BE 1장이 원본이고, 검사하는 코드는 이 파일이 원본이다.
  * 도메인 순환, domain, 나눈 모델, application 규칙은 검사할 클래스가 없으면 실패하므로 그 계층의 첫 클래스와 함께 넣는다.
  */
 @AnalyzeClasses(packages = "com.ready.toeic", importOptions = ImportOption.DoNotIncludeTests.class)
