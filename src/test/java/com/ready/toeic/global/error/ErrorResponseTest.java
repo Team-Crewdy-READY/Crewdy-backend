@@ -137,7 +137,7 @@ class ErrorResponseTest {
         mvc.perform(post("/api/study/free").with(user("12").roles("LEARNER"))).andExpect(status().isForbidden());
         mvc.perform(get("/api/nothing").with(user("12").roles("LEARNER"))).andExpect(status().isNotFound());
         mvc.perform(get("/api/answers/409").with(user("12").roles("LEARNER"))).andExpect(status().isConflict());
-        assertThat(output).doesNotContain("ERROR");
+        assertThat(output).doesNotContain("ERROR", "/api/nothing");
     }
 
     private static MockHttpServletRequestBuilder answer(String json) {

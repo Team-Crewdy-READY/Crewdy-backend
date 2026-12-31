@@ -16,7 +16,7 @@ class LokiLogApp {
 
     private static final Logger log = LoggerFactory.getLogger(LokiLogApp.class);
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
         try (var app = new SpringApplicationBuilder(Config.class).web(WebApplicationType.NONE).run(args)) {
             MDC.put("requestId", "request-1");
             MDC.put("accountId", "12");
@@ -34,6 +34,11 @@ class LokiLogApp {
                 log.info("많은 로그");
             }
             System.out.println("appendMs=" + (System.nanoTime() - started) / 1_000_000);
+            // 끌 때 남은 로그를 기다리지 않으니 보낼 시간을 준다. 조금씩 이어지는 로그는 작은 묶음을 많이 만든다
+            for (int i = 0; i < 50; i++) {
+                log.info("이어지는 로그");
+                Thread.sleep(100);
+            }
         }
     }
 

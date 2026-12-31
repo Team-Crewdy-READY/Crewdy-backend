@@ -83,10 +83,10 @@ class LokiLogTest {
     }
 
     @Test
-    @DisplayName("[개발규칙 5장] 서버의 콘솔에는 예외의 글이 없고, LOKI_URL이 비어 있으면 보내지 않는다")
+    @DisplayName("[개발규칙 5장] 서버의 콘솔에는 예외의 글과 문장의 줄바꿈이 없고, LOKI_URL이 비어 있으면 보내지 않는다")
     void 서버의_콘솔에는_예외의_글이_없다() throws Exception {
         assertThat(run("LOKI_URL=", "spring.profiles.active=prod"))
-                .contains("java.lang.IllegalStateException", "LokiLogApp.main")
+                .contains("java.lang.IllegalStateException", "LokiLogApp.main", "[request-1 12]", "첫 줄 {\"message\"")
                 .doesNotContain("learner@example.com", "정답은 B", "Loki4j", "Error while sending");
         assertThat(run("LOKI_URL=")).contains("정답은 B");
     }

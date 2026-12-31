@@ -30,8 +30,8 @@ docker compose up -d --wait
 ```
 
 - 세어서 쓰는 로그는 `LogEvent`와 `addKeyValue`로 남긴다. 함께 남길 값과 넣지 않는 값은 docs의 [아키텍처](https://github.com/Team-Crewdy-READY/Crewdy-docs/blob/develop/docs/01-overview/아키텍처.md) 5장을 따른다.
-- Loki와 서버(`demo`, `prod`)의 콘솔에는 예외의 종류와 위치만 남고 글은 남지 않는다. 글은 개발 PC의 콘솔에서 본다.
-- Loki가 꺼져 있으면 그동안의 로그는 버린다. 요청은 그대로 처리한다.
+- Loki와 서버(`demo`, `prod`)의 콘솔에는 예외의 종류와 위치만 남고 글은 남지 않는다. 글은 개발 PC의 콘솔에서 본다. 라이브러리가 로그의 **문장**에 직접 넣은 값은 걸러지지 않으니, 찾으면 `application.yml`의 `logging.level`에서 끈다.
+- Loki가 꺼져 있으면 그동안의 로그는 버린다. 요청은 그대로 처리한다. 앱을 끄기 직전 1초쯤의 로그도 Loki에 없을 수 있다. 켜지지 않은 까닭은 `docker logs`에서 본다.
 
 ## 새 API를 만들 때
 
