@@ -27,6 +27,7 @@ dependencies {
     implementation("org.flywaydb:flyway-mysql")
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1")
     runtimeOnly("com.mysql:mysql-connector-j")
+    runtimeOnly("org.bouncycastle:bcprov-jdk18on:1.87")   // Spring Security의 Argon2가 쓴다 (D-097)
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")

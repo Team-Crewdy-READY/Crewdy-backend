@@ -36,6 +36,10 @@ class TestRows {
                 "created_at", AT);
     }
 
+    long account(String email, String passwordHash, String role) {
+        return insert("account", "email", email, "password_hash", passwordHash, "name", "김토익", "role", role, "created_at", AT);
+    }
+
     long type() {
         return type(5);
     }

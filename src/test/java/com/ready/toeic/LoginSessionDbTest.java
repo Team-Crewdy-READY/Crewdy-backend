@@ -2,11 +2,9 @@ package com.ready.toeic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ready.toeic.account.application.service.PasswordHasher;
 import com.ready.toeic.global.security.CurrentRole;
-import com.ready.toeic.global.security.LoginSession;
-import com.ready.toeic.global.security.Role;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,12 +16,12 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -31,15 +29,17 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
+/** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인, 로그아웃, 내 정보는 진짜 API를 쓴다. */
 @Import({TestcontainersConfiguration.class, LoginSessionDbTest.Api.class})
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {"management.server.port=0", "spring.servlet.multipart.max-file-size=1KB"})
 @ExtendWith(OutputCaptureExtension.class)
@@ -53,8 +53,17 @@ class LoginSessionDbTest {
     @MockitoBean
     Clock clock;
 
-    @MockitoBean
+    @MockitoSpyBean
     CurrentRole currentRole;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    PasswordHasher passwords;
+
+    long accountId;
+    String email;
 
     final HttpClient client = HttpClient.newHttpClient();
     final Map<String, String> cookies = new HashMap<>();
@@ -78,7 +87,7 @@ class LoginSessionDbTest {
         assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(firstToken);
         assertThat(again.headers().allValues("Set-Cookie")).filteredOn(c -> c.startsWith("JSESSIONID")).singleElement().asString()
                 .contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=7776000");
-        assertThat(send("GET", "/api/me").body()).isEqualTo("12");
+        assertThat(send("GET", "/api/me").body()).startsWith("{\"accountId\":" + accountId + ",");
 
         cookies.put("JSESSIONID", firstSession);
         assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
@@ -92,12 +101,27 @@ class LoginSessionDbTest {
         String session = cookies.get("JSESSIONID");
         String token = cookies.get("XSRF-TOKEN");
 
-        assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(200);
+        assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(204);
         assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(token);
 
         cookies.put("JSESSIONID", session);
         assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
         assertThat(login("LEARNER").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("[D-098] 로그아웃은 그 기기만 한다")
+    void 다른_기기는_이어진다() throws Exception {
+        send("GET", "/api/me");
+        login("LEARNER");
+        Map<String, String> phone = new HashMap<>(cookies);
+        cookies.remove("JSESSIONID");
+        loginAgain();
+        send("POST", "/api/auth/logout");
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
+
+        cookies.putAll(phone);
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(200);
     }
 
     @Test
@@ -122,12 +146,12 @@ class LoginSessionDbTest {
     @Test
     @DisplayName("[API 1-8] 역할이 바뀌거나 계정이 없어지면 다음 요청은 401이다")
     void 역할은_지금_값을_본다() throws Exception {
-        for (Optional<Role> now : List.of(Optional.of(Role.LEARNER), Optional.<Role>empty())) {
+        for (String change : List.of("UPDATE account SET role = 'LEARNER' WHERE id = ?", "DELETE FROM account WHERE id = ?")) {
             cookies.clear();
             send("GET", "/api/me");
             login("CONTENT_ADMIN");
             assertThat(send("GET", "/api/me").statusCode()).isEqualTo(200);
-            Mockito.when(currentRole.find(12)).thenReturn(now);
+            jdbc.update(change, accountId);
             assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
         }
     }
@@ -137,7 +161,7 @@ class LoginSessionDbTest {
     void 역할을_확인하지_못하면_500이다(CapturedOutput output) throws Exception {
         send("GET", "/api/me");
         login("LEARNER");
-        Mockito.when(currentRole.find(12)).thenThrow(new DataAccessResourceFailureException("query", new SQLException("secret-detail", "08S01", 0)));
+        Mockito.doThrow(new DataAccessResourceFailureException("query", new SQLException("secret-detail", "08S01", 0))).when(currentRole).find(accountId);
         HttpResponse<String> response = send("GET", "/api/me");
         assertThat(response.statusCode()).isEqualTo(500);
         assertThat(response.body()).isEqualTo("{\"code\":\"INTERNAL_ERROR\",\"message\":\"잠시 뒤 다시 시도해 주세요.\",\"fields\":[]}");
@@ -159,9 +183,10 @@ class LoginSessionDbTest {
     @DisplayName("[D-098] 쓰지 않으면 학습자는 14일, 관리자는 2시간 뒤에 끝나게 정한다")
     void 쓰지_않는_시간을_정한다() throws Exception {
         send("GET", "/api/me");
-        assertThat(login("LEARNER").body()).isEqualTo("1209600");
-        assertThat(login("CONTENT_ADMIN").body()).isEqualTo("7200");
-        assertThat(login("OPS_ADMIN").body()).isEqualTo("7200");
+        for (Map.Entry<String, String> idle : Map.of("LEARNER", "1209600", "CONTENT_ADMIN", "7200", "OPS_ADMIN", "7200").entrySet()) {
+            login(idle.getKey());
+            assertThat(send("PUT", "/api/me/password").body()).isEqualTo(idle.getValue());
+        }
     }
 
     @Test
@@ -204,9 +229,16 @@ class LoginSessionDbTest {
         assertThat(send("GET", "/swagger-ui/index.html").statusCode()).isEqualTo(200);
     }
 
+    /** 그 역할의 계정을 새로 만들어 로그인한다 */
     private HttpResponse<String> login(String role) throws Exception {
-        Mockito.when(currentRole.find(12)).thenReturn(Optional.of(Role.valueOf(role)));
-        return send("POST", "/api/auth/login?role=" + role);
+        email = TestRows.unique() + "@example.com";
+        accountId = new TestRows(jdbc).account(email, passwords.hash("made-up-password"), role);
+        return loginAgain();
+    }
+
+    private HttpResponse<String> loginAgain() throws Exception {
+        return send("POST", "/api/auth/login", "{\"email\":\"%s\",\"password\":\"made-up-password\"}".formatted(email),
+                "Content-Type", "application/json");
     }
 
     private HttpResponse<String> send(String method, String path) throws Exception {
@@ -237,30 +269,14 @@ class LoginSessionDbTest {
     @RestController
     static class Api {
 
-        private final LoginSession loginSession;
-
-        Api(LoginSession loginSession) {
-            this.loginSession = loginSession;
-        }
-
-        @PostMapping("/api/auth/login")
-        int login(@RequestParam Role role, HttpServletRequest request, HttpServletResponse response) {
-            loginSession.start(12, role, request, response);
+        /** 어느 역할이든 부를 수 있는 주소를 빌려 쓴다 */
+        @PutMapping("/api/me/password")
+        int idleSeconds(HttpServletRequest request) {
             return request.getSession().getMaxInactiveInterval();
         }
 
         @PostMapping("/api/admin/words/import")
         void upload(@RequestParam MultipartFile file) {
-        }
-
-        @PostMapping("/api/auth/logout")
-        void logout(HttpServletRequest request, HttpServletResponse response) {
-            loginSession.end(request, response);
-        }
-
-        @GetMapping("/api/me")
-        String me(@AuthenticationPrincipal Long accountId) {
-            return accountId.toString();
         }
 
         @GetMapping("/api/me/plan")
