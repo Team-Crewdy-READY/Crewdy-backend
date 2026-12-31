@@ -1,4 +1,4 @@
-# 개발용 MySQL. 관측 서버는 Crewdy-toeic-monitoring의 compose.yml로 켠다 (D-077).
+# 개발용 MySQL. 관측 서버는 Crewdy-monitoring의 compose.yml로 켠다 (D-077).
 services:
   mysql:
     image: mysql:9.7
