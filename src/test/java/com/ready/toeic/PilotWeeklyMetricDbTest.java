@@ -54,9 +54,10 @@ class PilotWeeklyMetricDbTest {
     }
 
     @Test
-    @DisplayName("[D-081] 분자, 분모, 사람 수를 제자리에 저장한다")
+    @DisplayName("[D-081] 분자, 분모, 사람 수를 제자리에 저장하고, 다시 저장해도 셋 다 처음 값이다")
     void 세_숫자를_저장한다() {
         repository.saveIfAbsent(MONDAY, List.of(new PilotWeeklyMetric("REVIEW_ADHERENCE", 3, 7, 5)), AT);
+        repository.saveIfAbsent(MONDAY, List.of(new PilotWeeklyMetric("REVIEW_ADHERENCE", 4, 8, 6)), AT);
         assertThat(jdbc.queryForMap("SELECT metric, numerator, denominator, person_count FROM pilot_weekly_metric WHERE week_start = ?", MONDAY))
                 .containsExactlyInAnyOrderEntriesOf(Map.of("metric", "REVIEW_ADHERENCE", "numerator", 3, "denominator", 7, "person_count", 5));
     }

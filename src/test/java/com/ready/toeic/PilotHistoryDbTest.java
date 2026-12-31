@@ -157,6 +157,37 @@ class PilotHistoryDbTest {
     }
 
     @Test
+    @DisplayName("[docs#187] 지난주에 세트만 만든 사람도 7일째가 그 주면 읽는다")
+    void 지난주에_세트만_만든_사람도_읽는다() {
+        set(MONDAY.minusDays(6));
+        assertThat(only(MONDAY).firstSetDay()).isEqualTo(MONDAY.minusDays(6));
+    }
+
+    @Test
+    @DisplayName("[D-065] 복습이 고친 문제로 넘어가도 고른 때의 문제를 준다")
+    void 고른_때의_문제를_준다() {
+        long picked = answer(MONDAY.minusDays(3), NOON);
+        long review = rows.review(account, picked);
+        pick(review, picked, MONDAY);
+        jdbc.update("UPDATE review SET question_id = ? WHERE id = ?", rows.question(type, null), review);
+
+        assertThat(only(MONDAY).pickedReviews()).containsExactly(new PickedReview(MONDAY, picked, null));
+    }
+
+    @Test
+    @DisplayName("[D-051] 그 주보다 앞인 15일째에 한 복습과 어휘도 읽는다")
+    void 십오일째의_복습과_어휘도_읽는다() {
+        LocalDate day15 = MONDAY.minusDays(6);
+        long question = answer(MONDAY.minusDays(20), NOON);
+        reviewAnswer(rows.review(account, question), question, 1, day15, NOON);
+        word(day15);
+
+        assertThat(only(MONDAY).activities()).contains(
+                new Activity(Kind.REVIEW, instant(day15, NOON), null),
+                new Activity(Kind.WORD, instant(day15, NOON), null));
+    }
+
+    @Test
     @DisplayName("[docs#187] 여러 사람의 기록이 섞이지 않는다")
     void 사람마다_나눈다() {
         long mine = answer(MONDAY, NOON);
