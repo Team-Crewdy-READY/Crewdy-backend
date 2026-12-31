@@ -46,6 +46,7 @@ tasks.withType<JavaCompile> {
 tasks.withType<Test> {
     useJUnitPlatform()
     environment("LOKI_URL", "")   // 개발 PC의 .env에 있어도 테스트의 로그는 보내지 않는다
+    inputs.dir("db/seed")   // SeedDbTest가 읽는다. SQL만 고쳐도 테스트를 다시 돌린다
 }
 
 // 배포 이미지에는 실행용 jar 하나만 넣는다

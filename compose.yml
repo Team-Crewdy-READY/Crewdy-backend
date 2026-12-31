@@ -12,6 +12,7 @@ services:
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"   # 이 PC에서만
     volumes:
       - mysql-data:/var/lib/mysql
+      - ./db/seed:/seed:ro   # 가짜 데이터 (README)
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
       interval: 5s
