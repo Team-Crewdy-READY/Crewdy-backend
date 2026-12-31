@@ -7,6 +7,7 @@ import com.ready.toeic.learning.progress.domain.repository.PilotWeeklyMetricRepo
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -50,6 +51,14 @@ class PilotWeeklyMetricDbTest {
         assertThat(numerators()).containsExactly(1, 1, 1, 1);
         assertThat(jdbc.queryForList("SELECT DISTINCT DATE_FORMAT(calculated_at, '%Y-%m-%d %T') FROM pilot_weekly_metric", String.class))
                 .containsExactly("2027-02-07 19:00:00");
+    }
+
+    @Test
+    @DisplayName("[D-081] 분자, 분모, 사람 수를 제자리에 저장한다")
+    void 세_숫자를_저장한다() {
+        repository.saveIfAbsent(MONDAY, List.of(new PilotWeeklyMetric("REVIEW_ADHERENCE", 3, 7, 5)), AT);
+        assertThat(jdbc.queryForMap("SELECT metric, numerator, denominator, person_count FROM pilot_weekly_metric WHERE week_start = ?", MONDAY))
+                .containsExactlyInAnyOrderEntriesOf(Map.of("metric", "REVIEW_ADHERENCE", "numerator", 3, "denominator", 7, "person_count", 5));
     }
 
     @Test

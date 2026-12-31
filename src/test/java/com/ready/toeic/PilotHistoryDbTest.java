@@ -93,6 +93,19 @@ class PilotHistoryDbTest {
     }
 
     @Test
+    @DisplayName("[docs#187] 세트는 오래전에 만들고 첫 답을 늦게 낸 사람도 읽는다")
+    void 첫_답이_늦은_사람도_읽는다() {
+        LocalDate setDay = MONDAY.minusDays(30);
+        LocalDate answerDay = MONDAY.minusDays(20);
+        set(setDay);
+        long question = answer(answerDay, LocalTime.MIDNIGHT);
+
+        PilotLearnerHistory history = only(MONDAY);
+        assertThat(history.firstSetDay()).isEqualTo(setDay);
+        assertThat(questions(history)).containsExactly(question);
+    }
+
+    @Test
     @DisplayName("[docs#187] 오래전에 시작한 사람을 복습 때문에 읽어도 첫 답은 처음 것이다")
     void 오래된_첫_답도_읽는다() {
         LocalDate longAgo = MONDAY.minusDays(100);
