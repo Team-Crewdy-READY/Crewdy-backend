@@ -13,6 +13,10 @@ spring:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  servlet:
+    multipart:
+      max-file-size: 5MB   # 등록 파일의 상한 (API명세서 1-7)
+      max-request-size: 6MB
   session:
     jdbc:
       flush-mode: immediate   # 로그인한 세션이 바로 저장돼야 동시에 로그인해도 5개를 넘지 않게 끊는다 (LoginSession)
@@ -27,6 +31,8 @@ spring:
 
 server:
   port: 8080
+  tomcat:
+    max-swallow-size: 20MB   # 상한을 조금 넘은 파일은 끝까지 받아 버려야 연결이 끊기지 않고 413이 간다
   forward-headers-strategy: native   # ALB와 CloudFront가 뒤에 붙인 주소만 믿는다. 앞에 지어낸 주소는 쓰지 않는다
   servlet:
     session:

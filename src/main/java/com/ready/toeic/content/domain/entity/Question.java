@@ -1,6 +1,9 @@
 package com.ready.toeic.content.domain.entity;
 
+import com.ready.toeic.content.domain.ChoiceTrap;
 import com.ready.toeic.content.domain.ContentStatus;
+import com.ready.toeic.content.domain.PermissionStatus;
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -19,6 +22,7 @@ public class Question {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    private String questionNo;
     private int part;
     private long typeId;
 
@@ -31,17 +35,50 @@ public class Question {
     private String translation;
     private int difficulty;
     private String source;
+    private String provider;
+
+    @Enumerated(EnumType.STRING)
+    private PermissionStatus permissionStatus;
 
     @Enumerated(EnumType.STRING)
     private ContentStatus status;
 
-    private Long replacedById;
+    /** 문제가 바뀔 때마다 1씩 는다. 숨기기도 센다 */
+    private int version;
 
-    @OneToMany(mappedBy = "question")
+    private Long replacedById;
+    private Long importFileId;
+
+    @OneToMany(mappedBy = "question", cascade = CascadeType.PERSIST)
     @OrderBy("label")
     private List<QuestionChoice> choices = new ArrayList<>();
 
     protected Question() {
+    }
+
+    /** 협력 학원의 파일로 올린 문제. 허락받은 것만 올리고 바로 공개한다 (D-041, D-052) */
+    public static Question imported(long importFileId, String questionNo, int part, long typeId, String body, String answer,
+            String explanation, String translation, int difficulty, String provider) {
+        Question question = new Question();
+        question.importFileId = importFileId;
+        question.questionNo = questionNo;
+        question.part = part;
+        question.typeId = typeId;
+        question.body = body;
+        question.answer = answer;
+        question.explanation = explanation;
+        question.translation = translation;
+        question.difficulty = difficulty;
+        question.source = "PARTNER";
+        question.provider = provider;
+        question.permissionStatus = PermissionStatus.ALLOWED;
+        question.status = ContentStatus.PUBLISHED;
+        return question;
+    }
+
+    /** @param wrongReason 정답 보기는 null */
+    public void addChoice(String label, String body, String wrongReason, ChoiceTrap trap) {
+        choices.add(new QuestionChoice(this, label, body, wrongReason, trap));
     }
 
     public Long getId() {

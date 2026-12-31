@@ -8,4 +8,6 @@ public interface QuestionTypeRepository extends JpaRepository<QuestionType, Long
 
     @Query("select t from QuestionType t left join fetch t.typeGroup order by t.part, t.sortOrder, t.id")
     List<QuestionType> findAllInOrder();
+
+    List<QuestionType> findByPart(int part);
 }
