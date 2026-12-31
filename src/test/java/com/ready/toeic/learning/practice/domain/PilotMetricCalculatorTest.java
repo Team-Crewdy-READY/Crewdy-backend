@@ -17,6 +17,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** 기록은 모두 지어낸 것이다. 2027-02-01은 월요일이다. */
 class PilotMetricCalculatorTest {
@@ -81,6 +82,10 @@ class PilotMetricCalculatorTest {
 
         var wordFirst = learner(MONDAY, activity(Kind.WORD, MONDAY, null), answer(MONDAY.plusDays(1), 5), answer(MONDAY.plusDays(2), 5));
         assertThat(total(PilotMetric.NEXT_DAY_RETURN, wordFirst).numerator()).isEqualTo(1);
+
+        // 첫날을 어휘를 한 월요일로 잘못 잡으면 화요일 풀이 때문에 분자가 1이 된다
+        var neverReturned = learner(MONDAY, activity(Kind.WORD, MONDAY, null), answer(MONDAY.plusDays(1), 5));
+        assertThat(total(PilotMetric.NEXT_DAY_RETURN, neverReturned)).isEqualTo(new PilotMetricTotal(PilotMetric.NEXT_DAY_RETURN, 0, 1, 1));
     }
 
     @Test
@@ -111,6 +116,22 @@ class PilotMetricCalculatorTest {
     void 첫_진단은_파트_5만_센다(int part5, int part7, int expected) {
         var learner = learner(MONDAY, concat(answers(part5, MONDAY, 5), answers(part7, MONDAY, 7)));
         assertThat(total(PilotMetric.INITIAL_DIAGNOSIS_COMPLETION, learner).numerator()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"REVIEW", "EARLY_PRACTICE"})
+    @DisplayName("[5-7] 복습과 미리 풀기는 첫 진단 20문제에 넣지 않는다")
+    void 다시_푼_것은_첫_진단에_넣지_않는다(Kind kind) {
+        var learner = learner(MONDAY, concat(answers(19, MONDAY, 5), new Activity[] {activity(kind, MONDAY.plusDays(1), 5)}));
+        assertThat(total(PilotMetric.INITIAL_DIAGNOSIS_COMPLETION, learner).numerator()).isZero();
+    }
+
+    @ParameterizedTest(name = "7일째가 월요일에서 {0}일 뒤 → 분모 {1}")
+    @CsvSource({"-1, 0", "0, 1", "6, 1", "7, 0"})
+    @DisplayName("[D-087] 첫 진단은 7일째가 있는 주에 넣는다")
+    void 칠일째가_있는_주에_넣는다(int offset, int expected) {
+        LocalDate first = MONDAY.plusDays(offset).minusDays(6);
+        assertThat(total(PilotMetric.INITIAL_DIAGNOSIS_COMPLETION, learner(first)).denominator()).isEqualTo(expected);
     }
 
     @Test
