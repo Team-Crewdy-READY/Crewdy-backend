@@ -52,8 +52,8 @@ jobs:
       - name: 배포에 쓰는 사용자나 역할의 이름을 로그에서 가리기
         run: |
           arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "::error::AWS에 접속하지 못했습니다. 키나 역할을 확인하세요."; exit 1; }
-          name=${arn#*/}   # user/이름, assumed-role/이름/세션
-          echo "::add-mask::${name%%/*}"
+          # user/경로/이름, assumed-role/이름/세션을 조각마다 가린다
+          tr '/' '\n' <<<"${arn#*/}" | while read -r part; do echo "::add-mask::$part"; done
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
       - name: 이미지를 만들어 올리기 (이미 있으면 건너뜀)
@@ -62,9 +62,12 @@ jobs:
           REPOSITORY: ${{ secrets.SERVICE_NAME }}-backend
           COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$COMMIT" >/dev/null 2>&1; then
+          if error=$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$COMMIT" 2>&1 >/dev/null); then
             echo "이미 있는 이미지"; exit 0
           fi
+          # 권한이나 네트워크 문제를 "이미지 없음"으로 보고 덮어쓰지 않는다
+          grep -q ImageNotFoundException <<<"$error" ||
+            { echo "::error::ECR을 읽지 못했습니다. 저장소와 배포 키의 권한을 확인하세요."; exit 1; }
           docker build -t "$REGISTRY/$REPOSITORY:$COMMIT" .
           docker push --quiet "$REGISTRY/$REPOSITORY:$COMMIT" >/dev/null 2>&1 ||
             { echo "::error::이미지를 올리지 못했습니다. ECR 저장소와 배포 키의 권한을 확인하세요."; exit 1; }

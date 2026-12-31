@@ -8,9 +8,11 @@ input=${2:-HEAD}
 sha=$(git rev-parse --verify --quiet "$input^{commit}") || { echo "::error::없는 커밋입니다." >&2; exit 1; }
 
 on() { git rev-parse --verify --quiet "origin/$1" >/dev/null && git merge-base --is-ancestor "$sha" "origin/$1"; }
+# 릴리스는 Merge commit이라 develop의 커밋도 main의 조상이 된다. main에 직접 쌓인 커밋만 main의 것으로 본다
+main_itself() { git rev-list --first-parent origin/main 2>/dev/null | grep -xF "$sha" >/dev/null; }
 case "$env_name" in
   demo) on develop || on main || { echo "::error::시연에는 develop이나 main에 머지된 커밋만 배포합니다." >&2; exit 1; } ;;
-  production) on main || { echo "::error::운영에는 main에 머지된 커밋만 배포합니다." >&2; exit 1; } ;;
+  production) main_itself || { echo "::error::운영에는 main에 머지된 커밋만 배포합니다." >&2; exit 1; } ;;
   *) echo "::error::환경은 demo나 production이어야 합니다." >&2; exit 1 ;;
 esac
 echo "$sha"

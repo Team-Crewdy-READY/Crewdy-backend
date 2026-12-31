@@ -81,8 +81,8 @@ jobs:
       - name: 배포에 쓰는 사용자나 역할의 이름을 로그에서 가리기
         run: |
           arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "::error::AWS에 접속하지 못했습니다. 키나 역할을 확인하세요."; exit 1; }
-          name=${arn#*/}   # user/이름, assumed-role/이름/세션
-          echo "::add-mask::${name%%/*}"
+          # user/경로/이름, assumed-role/이름/세션을 조각마다 가린다
+          tr '/' '\n' <<<"${arn#*/}" | while read -r part; do echo "::add-mask::$part"; done
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
       - name: 서버에 배포

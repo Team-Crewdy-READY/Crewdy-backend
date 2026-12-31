@@ -155,6 +155,10 @@ git checkout -q "$m"; r=$(c release); git update-ref refs/remotes/origin/main "$
 cc() { bash "$here/check-commit.sh" "$@" 2>/dev/null; }
 ok "운영: main의 커밋은 된다 (짧은 번호도)" '[ "$(cc production "${m:0:7}")" = "$m" ]'
 ok "운영: develop에만 있는 커밋은 막는다" '! cc production "$d"'
+git checkout -q "$r"; git -c user.name=t -c user.email=t@example.com merge -q --no-ff -m release "$d"
+rel=$(git rev-parse HEAD); git update-ref refs/remotes/origin/main "$rel"; git checkout -q "$x"
+ok "운영: 릴리스의 Merge commit은 된다" '[ "$(cc production "$rel")" = "$rel" ]'
+ok "운영: 릴리스한 뒤에도 develop의 커밋은 막는다" '! cc production "$d"'
 ok "시연: develop의 커밋은 된다" '[ "$(cc demo "$d")" = "$d" ]'
 ok "시연: main에만 있는 커밋도 된다" '[ "$(cc demo "$r")" = "$r" ]'
 ok "시연: 머지하지 않은 커밋은 막는다" '! cc demo "$x"'

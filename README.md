@@ -40,9 +40,9 @@ docker compose up -d --wait
 
 | 어디 | 무엇 |
 | --- | --- |
-| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME`. OIDC 권한을 받은 환경에는 `AWS_ROLE_ARN`을 넣는다. 있으면 액세스 키 대신 OIDC로 접속한다 |
+| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME`. OIDC 권한을 받은 환경에는 `AWS_ROLE_ARN`을 넣는다. 있으면 액세스 키 대신 OIDC로 접속한다. **키와 역할은 환경마다 다른 것을 넣고, 나누기 전에는 운영을 배포하지 않는다.** `production`은 버튼을 누른 사람이 스스로 승인하지 못하게 한다(Prevent self-review) |
 | GitHub 레포 변수 | `AWS_REGION`. 준비가 끝나면 `DEPLOY_ENABLED`를 `true`로 |
-| ECR 저장소 | `<SERVICE_NAME>-backend` |
+| ECR 저장소 | `<SERVICE_NAME>-backend`. 태그를 덮어쓰지 못하게(immutable) 만든다 |
 | EC2 이름 | `<SERVICE_NAME>-demo-backend`, `<SERVICE_NAME>-production-backend`. 사용자 데이터에 `deploy/ec2-user-data.sh` |
 | Secrets Manager | `<SERVICE_NAME>/demo/backend`, `<SERVICE_NAME>/production/backend`. 일반 텍스트로 한 줄에 `KEY=VALUE` 하나 |
 | Parameter Store | 비밀이 아닌 설정. `/<SERVICE_NAME>/demo/backend/AI_MODEL`처럼 마지막에 환경 변수의 이름을 쓰고 종류는 String으로 한다. 바꾼 뒤 다시 배포해야 적용된다 |
