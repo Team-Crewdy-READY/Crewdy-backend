@@ -1,0 +1,96 @@
+# 배포 버튼 — Actions 탭 > deploy > Run workflow (D-114).
+#
+# - 운영은 Run workflow의 브랜치를 main으로 고르고, 승인자가 승인해야 시작한다.
+# - 되돌릴 때는 앞의 커밋 번호를 적어 다시 실행한다.
+# - 키를 받는 aws-actions는 커밋 번호로 고정한다. 태그가 바뀌어도 다른 코드가 돌지 않게 한다. Dependabot이 올려 준다.
+# - 키는 GitHub 환경(demo, production)의 Secrets에 있다. 코드에 적지 않는다.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 배포할 곳
+        type: choice
+        options: [demo, production]
+        default: demo
+      commit:
+        description: 커밋 번호. 비우면 고른 브랜치의 마지막 커밋
+        type: string
+        required: false
+      urgent:
+        description: 23:45~00:10에도 운영을 배포 (급하게 되돌릴 때만)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+
+jobs:
+  check:   # 비밀값 없이 커밋부터 확인한다
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: commit
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          sha=$(bash deploy/check-commit.sh "$DEPLOY_ENV" "$COMMIT")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "배포할 곳: $DEPLOY_ENV · 커밋: $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write   # OIDC로 AWS에 접속할 때 쓴다
+    env:
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 환경에 AWS_ROLE_ARN이 있으면 OIDC로, 없으면 배포 전용 액세스 키로 접속한다
+      - name: AWS 접속 (OIDC)
+        if: env.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739   # v6.3.3
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: AWS 접속 (액세스 키)
+        if: env.AWS_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739   # v6.3.3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: 배포에 쓰는 사용자나 역할의 이름을 로그에서 가리기
+        run: |
+          arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "::error::AWS에 접속하지 못했습니다. 키나 역할을 확인하세요."; exit 1; }
+          # user/경로/이름, assumed-role/이름/세션을 조각마다 가린다
+          tr '/' '\n' <<<"${arn#*/}" | while read -r part; do echo "::add-mask::$part"; done
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47   # v2.2.1
+      - name: 서버에 배포
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+          COMMIT: ${{ needs.check.outputs.sha }}
+          URGENT: ${{ inputs.urgent }}
+          SERVICE_NAME: ${{ secrets.SERVICE_NAME }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: bash deploy/deploy.sh

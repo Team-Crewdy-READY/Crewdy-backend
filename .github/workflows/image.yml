@@ -1,0 +1,74 @@
+# 이미지 만들기 — develop·main의 ci가 통과하면 커밋 번호로 이미지를 만들어 ECR에 올린다 (D-114).
+#
+# - 레포 변수 DEPLOY_ENABLED가 true일 때만 돈다. AWS를 준비하기 전에는 만들지 않는다.
+# - 키를 받는 aws-actions는 커밋 번호로 고정한다. 태그가 바뀌어도 다른 코드가 돌지 않게 한다. Dependabot이 올려 준다.
+# - 키는 GitHub 환경 demo의 Secrets에 있다. 코드에 적지 않는다.
+name: image
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  image:
+    # PR의 ci가 아니라 머지된 뒤의 ci만 받는다
+    if: vars.DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: demo
+    permissions:
+      contents: read
+      id-token: write   # OIDC로 AWS에 접속할 때 쓴다
+    env:
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      # 환경에 AWS_ROLE_ARN이 있으면 OIDC로, 없으면 배포 전용 액세스 키로 접속한다
+      - name: AWS 접속 (OIDC)
+        if: env.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739   # v6.3.3
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: AWS 접속 (액세스 키)
+        if: env.AWS_ROLE_ARN == ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739   # v6.3.3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: 배포에 쓰는 사용자나 역할의 이름을 로그에서 가리기
+        run: |
+          arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "::error::AWS에 접속하지 못했습니다. 키나 역할을 확인하세요."; exit 1; }
+          # user/경로/이름, assumed-role/이름/세션을 조각마다 가린다
+          tr '/' '\n' <<<"${arn#*/}" | while read -r part; do echo "::add-mask::$part"; done
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47   # v2.2.1
+      - name: 이미지를 만들어 올리기 (이미 있으면 건너뜀)
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ secrets.SERVICE_NAME }}-backend
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if error=$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$COMMIT" 2>&1 >/dev/null); then
+            echo "이미 있는 이미지"; exit 0
+          fi
+          # 권한이나 네트워크 문제를 "이미지 없음"으로 보고 덮어쓰지 않는다
+          grep -q ImageNotFoundException <<<"$error" ||
+            { echo "::error::ECR을 읽지 못했습니다. 저장소와 배포 키의 권한을 확인하세요."; exit 1; }
+          docker build -t "$REGISTRY/$REPOSITORY:$COMMIT" .
+          docker push --quiet "$REGISTRY/$REPOSITORY:$COMMIT" >/dev/null 2>&1 ||
+            { echo "::error::이미지를 올리지 못했습니다. ECR 저장소와 배포 키의 권한을 확인하세요."; exit 1; }

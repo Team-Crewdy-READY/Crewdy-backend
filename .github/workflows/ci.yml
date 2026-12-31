@@ -61,6 +61,10 @@ jobs:
           {
             echo "### 백엔드 테스트"; echo "전체 $total · 건너뜀 $skipped"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: 배포 스크립트 (shellcheck · 가짜 aws와 진짜 Docker)
+        run: |
+          shellcheck -S warning deploy/*.sh
+          bash deploy/test.sh
       - name: 테스트 리포트 보관 (실패 때)
         if: failure() && steps.detect.outputs.exists == 'true'
         uses: actions/upload-artifact@v7
