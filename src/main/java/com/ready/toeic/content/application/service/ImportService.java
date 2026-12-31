@@ -1,6 +1,5 @@
 package com.ready.toeic.content.application.service;
 
-import com.ready.toeic.content.domain.ImportKind;
 import com.ready.toeic.content.domain.entity.ImportFile;
 import com.ready.toeic.content.domain.entity.ImportFileRepository;
 import com.ready.toeic.global.logging.LogEvent;
@@ -26,20 +25,31 @@ public class ImportService {
 
     private final ImportFileRepository files;
     private final QuestionImporter questions;
+    private final WordImporter words;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
-    ImportService(ImportFileRepository files, QuestionImporter questions, TransactionTemplate transaction, Clock clock) {
+    ImportService(ImportFileRepository files, QuestionImporter questions, WordImporter words,
+            TransactionTemplate transaction, Clock clock) {
         this.files = files;
         this.questions = questions;
+        this.words = words;
         this.transaction = transaction;
         this.clock = clock;
     }
 
     public ImportResult importQuestions(String fileName, byte[] content, long accountId) {
+        return importFile(questions, fileName, content, accountId);
+    }
+
+    public ImportResult importWords(String fileName, byte[] content, long accountId) {
+        return importFile(words, fileName, content, accountId);
+    }
+
+    private ImportResult importFile(FileImporter importer, String fileName, byte[] content, long accountId) {
         String hash = sha256(content);
         try {
-            return saveOrRetry(fileName, content, hash, accountId);
+            return saveOrRetry(importer, fileName, content, hash, accountId);
         } catch (InvalidImportException e) {
             log.atInfo().addKeyValue("event", LogEvent.IMPORT_REJECTED).addKeyValue("rows", e.rowCount())
                     .addKeyValue("invalidRows", e.fields().stream().flatMap(f -> f.row().stream()).distinct().count()).log("등록 파일을 거절함");
@@ -47,24 +57,24 @@ public class ImportService {
         }
     }
 
-    /** 같은 파일이나 같은 번호가 동시에 들어오면, 먼저 저장된 것이 보이는 새 트랜잭션에서 한 번 더 본다 */
-    private ImportResult saveOrRetry(String fileName, byte[] content, String hash, long accountId) {
+    /** 같은 파일이나 같은 번호, 단어가 동시에 들어오면, 먼저 저장된 것이 보이는 새 트랜잭션에서 한 번 더 본다 */
+    private ImportResult saveOrRetry(FileImporter importer, String fileName, byte[] content, String hash, long accountId) {
         try {
-            return transaction.execute(status -> save(fileName, content, hash, accountId));
+            return transaction.execute(status -> save(importer, fileName, content, hash, accountId));
         } catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
-            return transaction.execute(status -> save(fileName, content, hash, accountId));
+            return transaction.execute(status -> save(importer, fileName, content, hash, accountId));
         }
     }
 
-    private ImportResult save(String fileName, byte[] content, String hash, long accountId) {
-        Optional<ImportFile> before = files.findByKindAndContentHash(ImportKind.QUESTION, hash);
+    private ImportResult save(FileImporter importer, String fileName, byte[] content, String hash, long accountId) {
+        Optional<ImportFile> before = files.findByKindAndContentHash(importer.kind(), hash);
         if (before.isPresent()) {
             return ImportResult.of(before.get());
         }
-        CsvRows csv = questions.read(content);
-        ImportFile file = files.saveAndFlush(new ImportFile(ImportKind.QUESTION, shorten(fileName), hash, csv.rows.size(), accountId,
+        CsvRows csv = importer.read(content);
+        ImportFile file = files.saveAndFlush(new ImportFile(importer.kind(), shorten(fileName), hash, csv.rows.size(), accountId,
                 clock.instant().truncatedTo(ChronoUnit.MICROS)));
-        questions.save(csv, file.getId());
+        importer.save(csv, file.getId());
         log.atInfo().addKeyValue("event", LogEvent.IMPORT_COMPLETED).addKeyValue("rows", file.getRowCount()).log("파일을 등록함");
         return ImportResult.of(file);
     }

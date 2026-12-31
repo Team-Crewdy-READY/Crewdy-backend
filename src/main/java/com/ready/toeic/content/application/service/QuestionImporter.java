@@ -1,6 +1,7 @@
 package com.ready.toeic.content.application.service;
 
 import com.ready.toeic.content.domain.ChoiceTrap;
+import com.ready.toeic.content.domain.ImportKind;
 import com.ready.toeic.content.domain.entity.Question;
 import com.ready.toeic.content.domain.entity.QuestionRepository;
 import com.ready.toeic.content.domain.entity.QuestionType;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
 
 /** 문제 파일의 칸을 검사하고 저장한다. 칸의 뜻은 기획안 6장의 표와 같다. */
 @Component
-class QuestionImporter {
+class QuestionImporter implements FileImporter {
 
     /** 문제 파일은 Part 5만 받는다. 나머지는 묶음으로 받는다 (D-102) */
     private static final int PART = 5;
@@ -39,8 +40,13 @@ class QuestionImporter {
         this.types = types;
     }
 
-    /** 틀린 줄이 하나라도 있으면 모두 모아 {@link InvalidImportException}을 던진다 */
-    CsvRows read(byte[] content) {
+    @Override
+    public ImportKind kind() {
+        return ImportKind.QUESTION;
+    }
+
+    @Override
+    public CsvRows read(byte[] content) {
         CsvRows csv = CsvRows.read(content, REQUIRED, OPTIONAL);
         Set<String> typeNames = typeIds().keySet();
         Set<String> seen = new HashSet<>();
@@ -54,7 +60,8 @@ class QuestionImporter {
         return csv;
     }
 
-    void save(CsvRows csv, long importFileId) {
+    @Override
+    public void save(CsvRows csv, long importFileId) {
         Map<String, Long> typeIds = typeIds();
         List<Question> saved = new ArrayList<>();
         for (CsvRows.Row row : csv.rows) {
@@ -138,7 +145,7 @@ class QuestionImporter {
 
     /** DB의 UNIQUE처럼 대소문자와 전각·반각, 보이지 않는 글자만 다른 번호를 같은 것으로 본다 */
     private static String key(String code) {
-        return Normalizer.normalize(code, Normalizer.Form.NFKC).replaceAll("[\\p{Cc}\\p{Cf}\\x{FE00}-\\x{FE0F}]", "").toLowerCase(Locale.ROOT);
+        return CsvRows.withoutInvisible(Normalizer.normalize(code, Normalizer.Form.NFKC)).toLowerCase(Locale.ROOT);
     }
 
     private Map<String, Long> typeIds() {

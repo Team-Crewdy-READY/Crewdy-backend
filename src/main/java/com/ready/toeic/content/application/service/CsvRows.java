@@ -96,6 +96,11 @@ final class CsvRows {
         return value.matches("[\\s\\p{Z}\\p{Cc}\\p{Cf}]*");
     }
 
+    /** DB는 값을 견줄 때 보이지 않는 글자를 무시한다. 파일 안의 중복을 볼 때도 뺀다 */
+    static String withoutInvisible(String value) {
+        return value.replaceAll("[\\p{Cc}\\p{Cf}\\x{FE00}-\\x{FE0F}]", "");
+    }
+
     /** 틀린 줄이 하나라도 있으면 모두 알리고 멈춘다 */
     void throwIfInvalid() {
         if (!errors.isEmpty()) {

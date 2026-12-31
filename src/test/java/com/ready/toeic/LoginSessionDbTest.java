@@ -48,7 +48,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 import org.testcontainers.mysql.MySQLContainer;
 
 /** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
@@ -437,10 +436,6 @@ class LoginSessionDbTest {
         int login(@RequestParam Role role, HttpServletRequest request, HttpServletResponse response) {
             loginSession.start(12, role, request, response);
             return request.getSession().getMaxInactiveInterval();
-        }
-
-        @PostMapping("/api/admin/words/import")
-        void upload(@RequestParam MultipartFile file) {
         }
 
         @PostMapping("/api/auth/logout")
