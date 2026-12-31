@@ -134,6 +134,11 @@ class LoginSessionDbTest {
         assertThat(status(ended)).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class))
                 .isEqualTo(86401);
+        // 저절로 보낸 요청은 남은 시간을 줄이지도 않는다
+        at(NOW.plus(Duration.ofDays(89)).plusSeconds(43200));
+        assertThat(send("GET", "/api/me", "", "X-Background", "true").statusCode()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class))
+                .isEqualTo(86401);
 
         at(NOW.plus(Duration.ofDays(90)));
         devices.add(device());
