@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.persistence.EntityManager;
 import java.io.IOException;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +64,27 @@ class ApplicationDbTest {
     void DB_오류의_글은_로그에_없다(CapturedOutput output) {
         assertThatThrownBy(() -> entityManager.createNativeQuery("select 1 from no_such_table").getResultList()).hasStackTraceContaining("no_such_table");
         assertThat(output).doesNotContain("no_such_table");
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 형식이 깨진 쿠키, 주소, 본문, 헤더의 값은 로그 문장에 남지 않는다")
+    void 깨진_요청의_값은_로그에_없다(CapturedOutput output) throws Exception {
+        // Tomcat은 처음 한 번만 INFO로 남긴다. 다른 테스트에서 깨진 값을 먼저 보내면 이 테스트가 놓친다
+        raw("GET /readyz HTTP/1.1", "Cookie: JSESSIONID=fake-cookie\"x; a=b");
+        raw("GET /readyz?email=fake-query%zz HTTP/1.1");
+        raw("POST /login HTTP/1.1", "Content-Type: application/x-www-form-urlencoded", "Content-Length: 21", "", "password=fake-form%zz");
+        raw("GET /readyz HTTP/1.1", "Bad Header: fake-header");
+        // 예외의 글은 SafeStackTraceConverter가 뺀다. 여기서는 로그의 문장만 본다
+        assertThat(output.toString().lines().filter(l -> l.matches("\\d{4}-.*"))).noneMatch(l -> l.contains("fake-"));
+    }
+
+    private void raw(String... lines) throws IOException {
+        try (Socket socket = new Socket("localhost", port)) {
+            boolean body = List.of(lines).contains("");
+            String request = body ? String.join("\r\n", lines) : String.join("\r\n", lines) + "\r\n\r\n";
+            socket.getOutputStream().write(request.replaceFirst("\r\n", "\r\nHost: localhost\r\nConnection: close\r\n").getBytes(StandardCharsets.US_ASCII));
+            assertThat(new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8)).startsWith("HTTP/1.1 ");
+        }
     }
 
     private static HttpResponse<String> get(int port, String path) throws IOException, InterruptedException {
