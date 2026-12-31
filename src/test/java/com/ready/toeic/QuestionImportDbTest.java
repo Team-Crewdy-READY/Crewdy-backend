@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -208,14 +207,12 @@ class QuestionImportDbTest {
     }
 
     @Test
-    @DisplayName("[API 1-6] 파일이 없거나 multipart의 형식이 깨졌으면 500이 아니라 400이다")
+    @DisplayName("[API 1-6] 파일이 없으면 400이고 file 칸을 알린다")
     void 파일이_없음() throws Exception {
         mvc.perform(multipart("/api/admin/questions/import").with(csrf()).with(contentAdmin())).andExpect(status().isBadRequest())
                 .andExpect(content().json("""
                         {"code":"INVALID_INPUT","message":"입력한 내용을 확인해 주세요.",
                          "fields":[{"name":"file","message":"꼭 필요한 값이에요."}]}""", JsonCompareMode.STRICT));
-        mvc.perform(post("/api/admin/questions/import").contentType("multipart/form-data").content("broken").with(csrf()).with(contentAdmin()))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"));
     }
 
     @Test

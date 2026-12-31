@@ -324,6 +324,16 @@ class LoginSessionDbTest {
     }
 
     @Test
+    @DisplayName("[API 1-6] 형식이 깨진 업로드는 500이 아니라 400 INVALID_INPUT이다")
+    void 깨진_업로드는_400이다() throws Exception {
+        send("GET", "/api/me");
+        login("CONTENT_ADMIN");
+        HttpResponse<String> response = send("POST", "/api/admin/questions/import", "broken", "Content-Type", "multipart/form-data");
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).isEqualTo("{\"code\":\"INVALID_INPUT\",\"message\":\"입력한 내용을 확인해 주세요.\",\"fields\":[]}");
+    }
+
+    @Test
     @DisplayName("[D-098] 쓰지 않으면 학습자는 14일, 관리자는 2시간 뒤에 끝나게 정한다")
     void 쓰지_않는_시간을_정한다() throws Exception {
         send("GET", "/api/me");
