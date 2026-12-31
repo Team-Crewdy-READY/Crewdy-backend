@@ -121,7 +121,8 @@ class SeedDbTest {
         assertThat(number("""
                 SELECT COUNT(*) FROM study_item i JOIN question q ON q.id = i.question_id
                 WHERE i.type_id_at <> q.type_id OR i.difficulty_at <> q.difficulty""")).isZero();
-        assertThat(strings("SELECT CONCAT(question_id, ' ', acted_at) FROM content_status_log")).containsExactly("152 2027-01-12 13:00:00.000000");
+        assertThat(strings("SELECT CONCAT_WS(' ', question_id, action, reason_kind, acted_at) FROM content_status_log"))
+                .containsExactly("152 HIDE WRONG_ANSWER 2027-01-12 13:00:00.000000");
     }
 
     @Test
@@ -143,6 +144,10 @@ class SeedDbTest {
                 .containsExactly("2 2027-01-04 40 80");
         assertThat(strings("SELECT CONCAT_WS(' ', account_id, kind, target_id, report_date, status) FROM ai_report"))
                 .containsExactly("3 ANALYSIS 32 2027-01-12 FALLBACK");
+        assertThat(strings("""
+                SELECT CONCAT_WS(' | ', fixed_text_json->>'$.summary', fixed_text_json->>'$.points[0].type', fixed_text_json->>'$.points[1].type',
+                       JSON_LENGTH(fixed_text_json, '$.points')) FROM ai_report"""))
+                .containsExactly("문장 구조와 문맥 어휘는 더 확인해 볼 유형이에요. | 문장 구조 | 문맥 어휘 | 2");
     }
 
     @Test
@@ -294,8 +299,11 @@ class SeedDbTest {
         assertThat(number("""
                 SELECT COUNT(*) FROM word_item i JOIN word_meaning m ON m.word_id = i.word_id
                 WHERE JSON_UNQUOTE(JSON_EXTRACT(i.choices, CONCAT('$.', i.answer))) = m.meaning""")).isEqualTo(10);
-        assertThat(strings("SELECT CONCAT(DATE_FORMAT(next_review_on, '%m-%d'), ' ', COUNT(*)) FROM word_review GROUP BY next_review_on ORDER BY 1"))
-                .containsExactly("01-13 3", "01-19 7");
+        // 단계, 다음 복습일, 단어 번호
+        assertThat(strings("""
+                SELECT CONCAT(stage, ' ', DATE_FORMAT(next_review_on, '%m-%d'), ' ', GROUP_CONCAT(word_id ORDER BY word_id))
+                FROM word_review GROUP BY stage, next_review_on ORDER BY stage"""))
+                .containsExactly("1 01-13 3,6,8", "3 01-19 1,2,4,5,7,9,10");
     }
 
     @ParameterizedTest(name = "오늘 {0} → 마지막 학습일 {1}")

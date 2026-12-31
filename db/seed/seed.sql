@@ -415,7 +415,7 @@ FROM question q
 JOIN (SELECT 'A' AS label UNION ALL SELECT 'B' UNION ALL SELECT 'C' UNION ALL SELECT 'D') l
 WHERE q.id > 100;
 
--- action의 값은 문서에 아직 없다 (제안)
+-- action의 값은 문서에 아직 없다 (제안). 관리자 계정이 아직 없어 처리한 사람을 processed_note에 임시로 적는다 (docs#180)
 INSERT INTO content_status_log (question_id, action, reason_kind, reason, processed_note, acted_at) VALUES
   (152, 'HIDE', 'WRONG_ANSWER', '가짜 이유', 'fake-developer', TIMESTAMP('2027-01-12 13:00:00') + INTERVAL @shift DAY);
 
