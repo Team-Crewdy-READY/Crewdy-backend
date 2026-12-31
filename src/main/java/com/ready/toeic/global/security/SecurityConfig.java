@@ -11,6 +11,7 @@ import static org.springframework.http.HttpMethod.PUT;
 import com.ready.toeic.global.logging.RequestLogFilter;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
@@ -91,7 +92,12 @@ class SecurityConfig {
                         .accessDeniedHandler((request, response, ex) -> errors.resolveException(request, response, null, ex)))
                 // 두 필터는 Bean으로 만들지 않는다. Bean이면 Spring Boot가 보안 필터 밖에도 한 번 더 건다
                 .addFilterBefore((request, response, chain) -> {
-                    loginSession.endIfStale((HttpServletRequest) request);
+                    try {
+                        loginSession.endIfStale((HttpServletRequest) request);
+                    } catch (RuntimeException e) {   // 역할을 확인하지 못하면 통과시키지 않는다
+                        errors.resolveException((HttpServletRequest) request, (HttpServletResponse) response, null, e);
+                        return;
+                    }
                     chain.doFilter(request, response);
                 }, SecurityContextHolderFilter.class)
                 .addFilterBefore((request, response, chain) -> {

@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,11 +22,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,6 +42,7 @@ import org.springframework.web.multipart.MultipartFile;
 /** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
 @Import({TestcontainersConfiguration.class, LoginSessionDbTest.Api.class})
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {"management.server.port=0", "spring.servlet.multipart.max-file-size=1KB"})
+@ExtendWith(OutputCaptureExtension.class)
 class LoginSessionDbTest {
 
     static final Instant NOW = Instant.parse("2027-01-13T00:00:00Z");
@@ -124,6 +130,18 @@ class LoginSessionDbTest {
             Mockito.when(currentRole.find(12)).thenReturn(now);
             assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
         }
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 역할을 확인하다 DB가 끊겨도 500 INTERNAL_ERROR이고 DB 오류의 글은 로그에 없다")
+    void 역할을_확인하지_못하면_500이다(CapturedOutput output) throws Exception {
+        send("GET", "/api/me");
+        login("LEARNER");
+        Mockito.when(currentRole.find(12)).thenThrow(new DataAccessResourceFailureException("query", new SQLException("secret-detail", "08S01", 0)));
+        HttpResponse<String> response = send("GET", "/api/me");
+        assertThat(response.statusCode()).isEqualTo(500);
+        assertThat(response.body()).isEqualTo("{\"code\":\"INTERNAL_ERROR\",\"message\":\"잠시 뒤 다시 시도해 주세요.\",\"fields\":[]}");
+        assertThat(output).contains("SQLState 08S01").doesNotContain("secret-detail");
     }
 
     @Test
