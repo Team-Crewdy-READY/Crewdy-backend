@@ -136,8 +136,9 @@ final class CsvRows {
 
         /** 화면에서 똑같이 보이는 값을 한 가지로 맞춘다. 여러 가지 공백은 보통 공백 하나로 바꾼다 */
         void tidy(String name) {
-            values.computeIfPresent(name, (key, value) ->
-                    withoutInvisible(Normalizer.normalize(value, Normalizer.Form.NFC).replaceAll("[\\s\\p{Z}]+", " ")).strip());
+            // 보이지 않는 글자를 먼저 빼야 그 앞뒤의 공백과 글자가 합쳐진다
+            values.computeIfPresent(name, (key, value) -> Normalizer.normalize(
+                    withoutInvisible(value.replaceAll("[\\s\\p{Z}]", " ")).replaceAll(" +", " "), Normalizer.Form.NFC).strip());
         }
 
         String require(String name) {

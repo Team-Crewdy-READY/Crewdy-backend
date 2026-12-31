@@ -111,7 +111,8 @@ class WordImportDbTest {
 
     @ParameterizedTest(name = "{0} = {1}")
     @DisplayName("[D02] 화면에서 똑같이 보이는 단어는 같은 단어다. 한 파일에 있어도, 먼저 등록했어도 400이다")
-    @CsvSource({"ice cream, ice\u00A0cream", "ice\u2002cream, ice\u2003cream", "ice  cream, ice cream", "caf\u00E9, cafe\u0301", "icecream, ice\u034Fcream"})
+    @CsvSource({"ice cream, ice\u00A0cream", "ice\u2002cream, ice\u2003cream", "ice  cream, ice cream", "caf\u00E9, cafe\u0301", "icecream, ice\u034Fcream",
+            "caf\u00E9, cafe\u200B\u0301", "ice cream, ice \u200B cream"})
     void 똑같이_보이는_단어(String first, String second) throws Exception {
         String line = ",뜻,,,,제공처,허용\n";
         String one = word + first;
