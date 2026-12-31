@@ -45,6 +45,7 @@ script=$(
   printf '%s=%q\n' \
     IMAGE "$REGISTRY/$repository:$COMMIT" \
     SECRET_NAME "$SERVICE_NAME/$DEPLOY_ENV/backend" \
+    PARAMETER_PATH "/$SERVICE_NAME/$DEPLOY_ENV/backend" \
     SPRING_PROFILE "$profile" \
     AWS_REGION "$AWS_REGION"
   cat run-container.sh

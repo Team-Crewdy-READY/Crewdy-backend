@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 서버(EC2)에서 실행: 새 이미지로 컨테이너를 바꾸고, 켜지지 않으면 이전 컨테이너로 되돌린다.
-# IMAGE, SECRET_NAME, SPRING_PROFILE, AWS_REGION은 deploy.sh가 앞에 붙여 준다.
+# IMAGE, SECRET_NAME, PARAMETER_PATH, SPRING_PROFILE, AWS_REGION은 deploy.sh가 앞에 붙여 준다.
 # 표준 출력은 공개된 Actions 로그에 나온다. 앱 로그와 자세한 오류는 표준 오류(>&2)로만 보낸다.
 set -euo pipefail
 
@@ -39,8 +39,15 @@ aws ecr get-login-password --region "$AWS_REGION" |
   { echo "ECR에 로그인하지 못했습니다. 서버의 IAM 역할을 확인하세요."; exit 1; }
 docker pull --quiet "$IMAGE" >/dev/null || { echo "이미지를 받지 못했습니다."; exit 1; }
 
+# 비밀이 아닌 설정은 Parameter Store에서 받는다. 이름의 마지막 부분이 환경 변수의 이름이다. 하나도 없으면 빈 채로 넘어간다
+aws ssm get-parameters-by-path --path "$PARAMETER_PATH" --region "$AWS_REGION" \
+  --query 'Parameters[].[Name,Value]' --output text |
+  awk -F'\t' 'NF == 2 { sub(/.*\//, "", $1); print $1 "=" $2 }' >"$env_file" ||
+  { echo "설정을 읽지 못했습니다. 서버의 IAM 역할에 Parameter Store를 읽는 권한이 있는지 확인하세요."; exit 1; }
+
+# 비밀값은 뒤에 붙인다. 같은 이름이 있으면 비밀값이 우선이다
 aws secretsmanager get-secret-value --secret-id "$SECRET_NAME" --region "$AWS_REGION" \
-  --query SecretString --output text | tr -d '\r' >"$env_file" ||
+  --query SecretString --output text | tr -d '\r' >>"$env_file" ||
   { echo "비밀값을 읽지 못했습니다. 이름과 서버의 IAM 역할을 확인하세요."; exit 1; }
 grep -q '^SPRING_DATASOURCE_URL=.' "$env_file" ||
   { echo "비밀값이 KEY=VALUE 형식이 아니거나 SPRING_DATASOURCE_URL이 없습니다."; exit 1; }

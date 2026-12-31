@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 id="deploytest$$"
 export CONTAINER="$id" NETWORK="$id" HTTP_PORT=${TEST_HTTP_PORT:-18080} MANAGEMENT_PORT=${TEST_MANAGEMENT_PORT:-18081}
-export READY_SECONDS=6 LOCK_FILE="$tmp/lock" AWS_REGION=test SPRING_PROFILE=demo SECRET_NAME=test FAKE="$tmp"
+export READY_SECONDS=6 LOCK_FILE="$tmp/lock" AWS_REGION=test SPRING_PROFILE=demo SECRET_NAME=test PARAMETER_PATH=/test FAKE="$tmp"
 cleanup() {
   docker rm -f "$id" "$id-previous" >/dev/null 2>&1
   docker network rm "$id" >/dev/null 2>&1
@@ -34,6 +34,7 @@ case "$1 $2" in
   "ecr describe-images")
     [ ! -e "$FAKE/no-image" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; } ;;
   "secretsmanager get-secret-value") cat "$FAKE/secret" ;;
+  "ssm get-parameters-by-path") [ ! -e "$FAKE/no-params" ] && cat "$FAKE/params" ;;
   "ec2 describe-instances") cat "$FAKE/instances" ;;
   "ssm send-command") echo cmd-1 ;;
   "ssm get-command-invocation") case "$*" in *StandardOutput*) echo out ;; *)
@@ -66,15 +67,19 @@ now() { "$real_docker" inspect -f '{{.Config.Image}} {{.State.Running}}' "$id" 2
 secret() { printf 'SPRING_DATASOURCE_URL=jdbc:test\nSPRING_PROFILES_ACTIVE=wrong\nTOKEN=top-secret\n' >"$tmp/secret"; }
 
 echo "# run-container.sh"
-secret
+secret; : >"$tmp/params"
 run bad; rc=$?
 ok "처음 배포가 실패하면 실패로 끝나고 컨테이너가 남지 않는다" '[ $rc -ne 0 ] && [ -z "$(now)" ]'
 run v1; rc=$?
 ok "처음 배포" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v1 true" ]'
 ok "프로필은 비밀값에 적힌 것보다 배포에서 정한 것이 우선이다" '"$real_docker" exec "$id" printenv SPRING_PROFILES_ACTIVE | grep -qx demo'
+ok "설정이 하나도 없어도 배포된다" '[ ! -s "$tmp/params" ]'
 ok "메모리와 로그 크기에 상한이 있다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.LogConfig.Config}}" "$id" | grep -q "^1258291200 .*max-size:10m"'
+printf '/test/AI_MODEL\tmodel a=b\n/test/TOKEN\tfrom-params\n' >"$tmp/params"
 : >"$tmp/docker.log"; run v2; rc=$?
 ok "새 버전으로 바뀌고 이전 것은 남지 않는다" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v2 true" ] && ! "$real_docker" container inspect "$id-previous" >/dev/null 2>&1'
+ok "Parameter Store의 설정이 환경 변수로 들어간다" '[ "$("$real_docker" exec "$id" printenv AI_MODEL)" = "model a=b" ]'
+ok "같은 이름이면 비밀값이 우선이다" '[ "$("$real_docker" exec "$id" printenv TOKEN)" = top-secret ]'
 ok "이전 앱을 30초까지 기다려 끈다" 'grep -qx "stop -t 30 $id" "$tmp/docker.log"'
 run bad; rc=$?
 ok "새 버전이 500이면 실패로 끝나고 이전 버전이 다시 돈다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ] && grep -q "되돌렸습니다" "$tmp/out"'
@@ -94,7 +99,9 @@ ok "이전 버전도 켜지지 않으면 바로 확인하라고 알린다" '[ $r
 run v2; before=$(started)
 echo '{"a":1}' >"$tmp/secret"; run v1; rc=$?
 ok "비밀값의 형식이 다르면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
-secret; run none; rc=$?
+secret; touch "$tmp/no-params"; run v1; rc=$?; rm "$tmp/no-params"
+ok "설정을 읽지 못하면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ] && grep -q "Parameter Store" "$tmp/out"'
+run none; rc=$?
 ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
 ( flock 8; IMAGE="$id/app:v1" bash "$here/run-container.sh" >"$tmp/out" 2>&1 ) 8>"$tmp/lock"; rc=$?
 ok "배포가 겹치면 뒤의 것이 멈춘다" '[ $rc -ne 0 ] && grep -q "진행 중" "$tmp/out" && [ "$(started)" = "$before" ]'
@@ -115,9 +122,9 @@ ok "이름이 정확히 같고 켜져 있는 서버만 찾는다" 'grep -q "Name
 ok "그 커밋의 이미지를 확인한다" 'grep -q -- "--repository-name team-x-backend --image-ids imageTag=$COMMIT" "$tmp/aws.log"'
 ok "서버가 받지 못한 명령은 1분 뒤 취소된다" 'grep -q -- "--timeout-seconds 60" "$tmp/aws.log"'
 ok "서버의 오류 출력은 가져오지 않는다" '! grep -q StandardErrorContent "$tmp/aws.log"'
-ok "운영 서버에 줄 값이 맞고 스크립트의 문법이 맞다" 'has "IMAGE=reg/team-x-backend:$COMMIT" && has SPRING_PROFILE=prod && has SECRET_NAME=team-x/production/backend && has AWS_REGION=test && bash -n <<<"$body"'
+ok "운영 서버에 줄 값이 맞고 스크립트의 문법이 맞다" 'has "IMAGE=reg/team-x-backend:$COMMIT" && has SPRING_PROFILE=prod && has SECRET_NAME=team-x/production/backend && has PARAMETER_PATH=/team-x/production/backend && has AWS_REGION=test && bash -n <<<"$body"'
 dep demo; body=$(body)
-ok "시연은 시연의 프로필과 비밀값을 쓴다" 'has SPRING_PROFILE=demo && has SECRET_NAME=team-x/demo/backend && grep -q "Values=team-x-demo-backend " "$tmp/aws.log"'
+ok "시연은 시연의 프로필과 비밀값을 쓴다" 'has SPRING_PROFILE=demo && has SECRET_NAME=team-x/demo/backend && has PARAMETER_PATH=/team-x/demo/backend && grep -q "Values=team-x-demo-backend " "$tmp/aws.log"'
 echo InProgress >"$tmp/status"; dep demo; rc=$?
 ok "끝나지 않으면 실패로 끝난다" '[ $rc -ne 0 ] && grep -q InProgress "$tmp/out"'
 echo Failed >"$tmp/status"; dep demo; rc=$?

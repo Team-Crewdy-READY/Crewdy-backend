@@ -28,11 +28,13 @@ docker compose up -d --wait
 
 | 어디 | 무엇 |
 | --- | --- |
-| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME` |
+| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME`. OIDC 권한을 받은 환경에는 `AWS_ROLE_ARN`을 넣는다. 있으면 액세스 키 대신 OIDC로 접속한다 |
 | GitHub 레포 변수 | `AWS_REGION`. 준비가 끝나면 `DEPLOY_ENABLED`를 `true`로 |
 | ECR 저장소 | `<SERVICE_NAME>-backend` |
 | EC2 이름 | `<SERVICE_NAME>-demo-backend`, `<SERVICE_NAME>-production-backend`. 사용자 데이터에 `deploy/ec2-user-data.sh` |
 | Secrets Manager | `<SERVICE_NAME>/demo/backend`, `<SERVICE_NAME>/production/backend`. 일반 텍스트로 한 줄에 `KEY=VALUE` 하나 |
+| Parameter Store | 비밀이 아닌 설정. `/<SERVICE_NAME>/demo/backend/AI_MODEL`처럼 마지막에 환경 변수의 이름을 쓰고 종류는 String으로 한다. 바꾼 뒤 다시 배포해야 적용된다 |
+| EC2의 IAM 역할 | ECR, Secrets Manager, Parameter Store(`ssm:GetParametersByPath`)를 읽는 권한과 SSM 연결 |
 
 - **배포:** `develop`이나 `main`에 머지하면 이미지가 만들어진다. Actions > deploy > Run workflow에서 환경을 고른다. 운영은 브랜치를 `main`으로 고르고 승인을 받는다.
 - **실패:** 새 버전이 2분 안에 켜지지 않으면 이전 버전으로 되돌리고 실패로 끝난다.
