@@ -60,10 +60,13 @@ command_id=$(aws_quiet ssm send-command --instance-ids "$instance_id" --document
 status=Pending
 for ((i = 0; i < 120; i++)); do
   sleep "${POLL_SECONDS:-5}"
+  # 보낸 직후의 조회는 실패할 수 있어 다시 묻는다
   status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
-    --query Status --output text 2>/dev/null || echo Pending)
-  [[ $status == Pending || $status == InProgress || $status == Delayed ]] || break
+    --query Status --output text 2>"$errors") || status=Unknown
+  [[ $status == Unknown || $status == Pending || $status == InProgress || $status == Delayed ]] || break
 done
+[[ $status != Unknown ]] ||
+  fail "배포 결과를 확인하지 못했습니다 $(grep -oE '\([A-Za-z.]+\)' "$errors" | head -n 1). 배포는 됐을 수 있습니다. 배포 키에 ssm:GetCommandInvocation 권한이 있는지 보고, 결과는 AWS 콘솔 > Systems Manager > Run Command > $command_id 에서 확인하세요."
 
 aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
   --query StandardOutputContent --output text 2>/dev/null || true

@@ -14,8 +14,8 @@ READY_SECONDS=${READY_SECONDS:-120}   # 새 버전이 켜지기를 기다리는 
 
 exists() { docker container inspect "$1" >/dev/null 2>&1; }
 
-# -f: 200번대가 아니면 실패로 본다
-ready() { curl -fsS -m 3 -o /dev/null "http://localhost:$HTTP_PORT/readyz" 2>/dev/null; }
+# 200만 정상으로 본다 (아키텍처 9-2)
+ready() { [[ $(curl -s -m 3 -o /dev/null -w '%{http_code}' "http://localhost:$HTTP_PORT/readyz") == 200 ]]; }
 
 wait_ready() {
   local end=$((SECONDS + READY_SECONDS))

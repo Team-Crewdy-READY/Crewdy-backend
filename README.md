@@ -40,16 +40,16 @@ docker compose up -d --wait
 
 | 어디 | 무엇 |
 | --- | --- |
-| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME`. OIDC 권한을 받은 환경에는 `AWS_ROLE_ARN`을 넣는다. 있으면 액세스 키 대신 OIDC로 접속한다. `production`은 버튼을 누른 사람이 스스로 승인하지 못하게 한다(Prevent self-review) |
-| 배포 키의 권한 | `demo`와 `production`의 키를 나눈다. **`demo`의 키로는 운영 서버에 명령을 보낼 수 없어야 한다.** `demo`는 승인 없이 돌기 때문이다. 나누지 못하면 운영 배포를 켜지 않는다. 비밀값은 서버의 IAM 역할이 읽으므로 배포 키에는 주지 않는다 |
+| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME`. OIDC 권한을 받은 환경에는 `AWS_ROLE_ARN`을 넣는다. 있으면 액세스 키 대신 OIDC로 접속한다. `production`은 버튼을 누른 사람이 스스로 승인하지 못하게 한다(Prevent self-review). **관리자도 규칙을 건너뛰지 못하게 "Allow administrators to bypass configured protection rules"를 끈다.** 기본값은 켜짐이다 |
+| 배포 키의 권한 | `demo`와 `production`의 키를 나눈다. **`demo`의 키로는 운영 서버에 명령을 보낼 수 없어야 한다.** `demo`는 승인 없이 돌기 때문이다. 나누지 못하면 운영 배포를 켜지 않는다. 비밀값은 서버의 IAM 역할이 읽으므로 배포 키에는 주지 않는다. 배포에는 `ecr:DescribeImages`, `ec2:DescribeInstances`, `ssm:SendCommand`, `ssm:GetCommandInvocation`이 필요하다. 이미지를 올리는 `demo`의 키에는 ECR에 올리는 권한도 준다 |
 | GitHub 레포 변수 | `AWS_REGION`. 준비가 끝나면 `DEPLOY_ENABLED`를 `true`로 |
 | ECR 저장소 | `<SERVICE_NAME>-backend`. 태그를 덮어쓰지 못하게(immutable) 만든다 |
 | EC2 이름 | `<SERVICE_NAME>-demo-backend`, `<SERVICE_NAME>-production-backend`. 사용자 데이터에 `deploy/ec2-user-data.sh` |
 | Secrets Manager | `<SERVICE_NAME>/demo/backend`, `<SERVICE_NAME>/production/backend`. 일반 텍스트로 한 줄에 `KEY=VALUE` 하나 |
 | Parameter Store | 비밀이 아닌 설정. `/<SERVICE_NAME>/demo/backend/AI_MODEL`처럼 마지막에 환경 변수의 이름을 쓰고 종류는 String으로 한다. 바꾼 뒤 다시 배포해야 적용된다 |
-| EC2의 IAM 역할 | ECR, Secrets Manager, Parameter Store(`ssm:GetParametersByPath`)를 읽는 권한과 SSM 연결 |
+| EC2의 IAM 역할 | ECR, Secrets Manager, Parameter Store(`ssm:GetParametersByPath`)를 읽는 권한과 SSM 연결. **시연과 운영의 역할을 따로 만들고, 각자 자기 환경의 Secrets Manager와 Parameter Store 경로만 읽게 한다.** 하나로 쓰면 승인 없이 도는 `demo` 배포가 운영 비밀값을 읽을 수 있다 |
 
-- **수업용 공용 계정에는 가짜 데이터만 둔다.** 팀 밖의 사람도 자원을 볼 수 있다. 공용 Gmail의 비밀번호와 AI 키는 넣지 않는다 (docs의 아키텍처 9-6).
+- **수업용 공용 계정에는 가짜 데이터만 둔다.** 팀 밖의 사람도 자원을 볼 수 있다. 공용 Gmail의 비밀번호, AI 키, Slack 주소는 넣지 않는다 (docs의 아키텍처 9-6).
 - **배포:** `develop`이나 `main`에 머지하면 이미지가 만들어진다. Actions > deploy > Run workflow에서 환경을 고른다. 운영은 브랜치를 `main`으로 고르고 승인을 받는다.
 - **실패:** 새 버전이 2분 안에 켜지지 않으면 이전 버전으로 되돌리고 실패로 끝난다.
 - **되돌리기:** 앞의 커밋 번호를 적어 다시 배포한다. DB는 되돌아가지 않는다.

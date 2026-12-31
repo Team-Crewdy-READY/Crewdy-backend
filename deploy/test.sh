@@ -33,12 +33,13 @@ case "$1 $2" in
   "ecr get-login-password") echo x ;;
   "ecr describe-images")
     [ ! -e "$FAKE/no-image" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; } ;;
-  "secretsmanager get-secret-value") cat "$FAKE/secret" ;;
+  "secretsmanager get-secret-value") [ ! -e "$FAKE/no-secret" ] && cat "$FAKE/secret" ;;
   "ssm get-parameters-by-path") [ ! -e "$FAKE/no-params" ] && cat "$FAKE/params" ;;
   "ec2 describe-instances") cat "$FAKE/instances" ;;
   "ssm send-command") echo cmd-1 ;;
   "ssm get-command-invocation") case "$*" in *StandardOutput*) echo out ;; *)
     # 실제 SSM처럼 보낸 직후의 첫 조회는 실패할 수 있다
+    [ ! -e "$FAKE/no-result" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; }
     if [ -e "$FAKE/not-yet" ]; then rm "$FAKE/not-yet"; exit 255; fi
     cat "$FAKE/status" ;; esac ;;
   *) exit 9 ;;
@@ -56,7 +57,7 @@ image() {
 }
 # 배포가 성공하면 옛 이미지를 지우므로 쓰기 직전에 만든다
 run() {
-  case "$1" in bad) image bad 500 ;; none) ;; *) image "$1" 200 ;; esac
+  case "$1" in bad) image bad 500 ;; redirect) image redirect 302 ;; none) ;; *) image "$1" 200 ;; esac
   IMAGE="$id/app:$1" bash <"$here/run-container.sh" >"$tmp/out" 2>"$tmp/err"
   local rc=$?
   cat "$tmp/out" "$tmp/err" >>"$tmp/all"
@@ -84,6 +85,12 @@ ok "이전 앱을 30초까지 기다려 끈다" 'grep -qx "stop -t 30 $id" "$tmp
 run bad; rc=$?
 ok "새 버전이 500이면 실패로 끝나고 이전 버전이 다시 돈다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ] && grep -q "되돌렸습니다" "$tmp/out"'
 ok "앱 로그는 표준 오류에만 나온다" 'grep -q "GET /readyz" "$tmp/err" && ! grep -q "GET /readyz" "$tmp/out"'
+run redirect; rc=$?
+ok "새 버전이 200이 아니라 302를 줘도 이전 버전으로 돌아간다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ]'
+# 지난 배포가 이전 것을 지우기 전에 끊긴 상태: 정상인 지금 것과 이전 것이 함께 있다
+image v1 200; "$real_docker" create --name "$id-previous" "$id/app:v1" >/dev/null
+run bad; rc=$?
+ok "이전 것이 남아 있어도 지금 것이 정상이면 지금 것으로 돌아간다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ]'
 # 지난 배포가 확인하는 중에 끊긴 상태: 켜지지 않는 새 것과 정상인 이전 것이 함께 있다
 image bad 500
 "$real_docker" stop -t 1 "$id" >/dev/null; "$real_docker" rename "$id" "$id-previous"
@@ -99,7 +106,9 @@ ok "이전 버전도 켜지지 않으면 바로 확인하라고 알린다" '[ $r
 run v2; before=$(started)
 echo '{"a":1}' >"$tmp/secret"; run v1; rc=$?
 ok "비밀값의 형식이 다르면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
-secret; touch "$tmp/no-params"; run v1; rc=$?; rm "$tmp/no-params"
+secret; touch "$tmp/no-secret"; run v1; rc=$?; rm "$tmp/no-secret"
+ok "비밀값을 읽지 못하면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ] && grep -q "비밀값을 읽지 못했습니다" "$tmp/out"'
+touch "$tmp/no-params"; run v1; rc=$?; rm "$tmp/no-params"
 ok "설정을 읽지 못하면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ] && grep -q "Parameter Store" "$tmp/out"'
 run none; rc=$?
 ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
@@ -129,7 +138,9 @@ echo InProgress >"$tmp/status"; dep demo; rc=$?
 ok "끝나지 않으면 실패로 끝난다" '[ $rc -ne 0 ] && grep -q InProgress "$tmp/out"'
 echo Failed >"$tmp/status"; dep demo; rc=$?
 ok "서버에서 실패하면 실패로 끝난다" '[ $rc -ne 0 ] && sent'
-echo Success >"$tmp/status"; : >"$tmp/instances"; dep demo; rc=$?
+echo Success >"$tmp/status"; touch "$tmp/no-result"; dep demo; rc=$?; rm "$tmp/no-result"
+ok "결과를 조회하지 못하면 까닭을 보이고 실패로 끝난다" '[ $rc -ne 0 ] && grep -q "결과를 확인하지 못했습니다 (AccessDeniedException)" "$tmp/out" && ! grep -q secret-user "$tmp/out"'
+: >"$tmp/instances"; dep demo; rc=$?
 ok "켜진 서버가 없으면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
 echo "i-1 i-2" >"$tmp/instances"; dep demo; rc=$?
 ok "같은 이름의 서버가 2대면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
