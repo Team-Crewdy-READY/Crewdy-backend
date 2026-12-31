@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 로그의 형식과 넣지 않는 것은 docs의 아키텍처 5장에 있다 -->
+<configuration>
+    <conversionRule conversionWord="safeEx" class="com.ready.toeic.global.logging.SafeStackTraceConverter"/>
+    <!-- 서버에서는 콘솔에도 예외의 글을 남기지 않는다. 개발 PC에서는 그대로 보인다 -->
+    <springProfile name="demo | prod">
+        <property name="LOG_EXCEPTION_CONVERSION_WORD" value="%safeEx"/>
+    </springProfile>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <springProperty name="LOKI_URL" source="LOKI_URL" defaultValue=""/>
+    <springProperty name="APP" source="spring.application.name"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+    <!-- LOKI_URL이 비어 있으면 보내지 않는다 -->
+    <condition class="ch.qos.logback.core.boolex.ExpressionPropertyCondition">
+        <expression>!propertyEquals("LOKI_URL", "")</expression>
+    </condition>
+    <if>
+        <then>
+            <appender name="LOKI" class="com.github.loki4j.logback.Loki4jAppender">
+                <!-- 계정이나 요청의 번호를 라벨에 넣지 않는다 -->
+                <labels>
+                    app=${APP}
+                    instance=${HOSTNAME}
+                    level=%level
+                </labels>
+                <structuredMetadata>off</structuredMetadata>
+                <message class="com.github.loki4j.logback.JsonLayout">
+                    <stackTrace>
+                        <throwableConverter class="com.ready.toeic.global.logging.SafeStackTraceConverter"/>
+                    </stackTrace>
+                    <mdc>
+                        <noPrefix>true</noPrefix>
+                        <include>requestId</include>
+                        <include>accountId</include>
+                    </mdc>
+                    <kvp>
+                        <noPrefix>true</noPrefix>
+                    </kvp>
+                </message>
+                <batch>
+                    <timeoutMs>5000</timeoutMs>
+                </batch>
+                <!-- 앱을 끌 때 남은 로그를 보내며 기다린다. Loki가 멈춰 있어도 docker stop의 30초 안에 꺼지게 짧게 둔다 -->
+                <http>
+                    <url>${LOKI_URL}/loki/api/v1/push</url>
+                    <connectionTimeoutMs>2000</connectionTimeoutMs>
+                    <requestTimeoutMs>2000</requestTimeoutMs>
+                    <maxRetries>1</maxRetries>
+                </http>
+            </appender>
+            <root>
+                <appender-ref ref="LOKI"/>
+            </root>
+        </then>
+    </if>
+</configuration>

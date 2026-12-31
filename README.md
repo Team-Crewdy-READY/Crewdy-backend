@@ -21,6 +21,18 @@ docker compose up -d --wait
 
 올리기 전에 `./gradlew build`를 돌린다. 테스트는 실제 MySQL을 Docker로 켜서 한다.
 
+## 로그
+
+`LOKI_URL`을 적으면 로그를 Loki에도 보낸다. [Crewdy-monitoring](https://github.com/Team-Crewdy-READY/Crewdy-monitoring)을 먼저 켜고, Grafana의 Explore에서 응답 헤더 `X-Request-Id`의 값으로 찾는다.
+
+```
+{app="toeic"} | json | requestId="요청 번호"
+```
+
+- 세어서 쓰는 로그는 `LogEvent`와 `addKeyValue`로 남긴다. 함께 남길 값과 넣지 않는 값은 docs의 [아키텍처](https://github.com/Team-Crewdy-READY/Crewdy-docs/blob/develop/docs/01-overview/아키텍처.md) 5장을 따른다.
+- Loki와 서버(`demo`, `prod`)의 콘솔에는 예외의 종류와 위치만 남고 글은 남지 않는다. 글은 개발 PC의 콘솔에서 본다.
+- Loki가 꺼져 있으면 그동안의 로그는 버린다. 요청은 그대로 처리한다.
+
 ## 새 API를 만들 때
 
 - 권한은 `global/security/SecurityConfig`에 있다. docs의 API명세서 1-8 표와 `PermissionTest`에 함께 더한다. 더하지 않으면 로그인해도 403이다.
