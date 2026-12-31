@@ -37,15 +37,20 @@ class TestRows {
     }
 
     long type() {
-        return insert("question_type", "part", 5, "name", unique(), "sort_order", 1);
+        return type(5);
+    }
+
+    long type(int part) {
+        return insert("question_type", "part", part, "name", unique(), "sort_order", 1);
     }
 
     long group() {
         return insert("question_group", "group_no", unique(), "part", 6);
     }
 
+    /** 묶음이 있으면 묶음과 같은 Part 6이다. 유형도 같은 파트의 것을 넘긴다. */
     long question(long typeId, Long groupId) {
-        return insert("question", "question_no", unique(), "part", 5, "group_id", groupId, "type_id", typeId,
+        return insert("question", "question_no", unique(), "part", groupId == null ? 5 : 6, "group_id", groupId, "type_id", typeId,
                 "concept_id", 7, "body", "가짜 문장", "answer", "A", "explanation", "가짜 해설", "difficulty", 3,
                 "source", "PARTNER", "provider", "가짜", "permission_status", "ALLOWED", "status", "PUBLISHED",
                 "version", 0);

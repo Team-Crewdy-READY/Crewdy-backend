@@ -137,14 +137,19 @@ class SchemaDbTest {
     }
 
     @Test
-    @DisplayName("[D-093] 회사가 준 번호와 단어는 대소문자를 구분한다")
-    void 번호와_단어를_비교한다() {
+    @DisplayName("[D-093] 회사가 준 번호는 대소문자를 구분한다")
+    void 회사가_준_번호를_비교한다() {
         String id = "a" + TestRows.unique();
         rows.insert("social_account", "account_id", rows.account(), "provider", "GOOGLE", "provider_user_id", id,
                 "linked_at", TestRows.AT);
         rows.insert("social_account", "account_id", rows.account(), "provider", "GOOGLE", "provider_user_id",
                 id.toUpperCase(), "linked_at", TestRows.AT);
+        assertThat(rows.count("social_account", "provider_user_id = ?", id)).isEqualTo(1);
+    }
 
+    @Test
+    @DisplayName("[docs#166] 대소문자만 다른 단어는 다른 단어다")
+    void 단어를_비교한다() {
         String word = "polish" + TestRows.unique();
         for (String spelling : new String[] {word, word.toUpperCase()}) {
             rows.insert("word", "word", spelling, "provider", "가짜", "permission_status", "ALLOWED",

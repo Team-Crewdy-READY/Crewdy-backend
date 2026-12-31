@@ -106,11 +106,12 @@ class DuplicateRaceTest {
     @DisplayName("[D-102] 같은 묶음을 동시에 2번 채점해도 문제마다 첫 풀이가 1건이고 고르던 답이 없다")
     void 묶음_채점() throws Exception {
         long group = rows.group();
-        long first = rows.question(type, group);
-        long second = rows.question(type, group);
+        long part6 = rows.type(6);
+        long first = rows.question(part6, group);
+        long second = rows.question(part6, group);
         long set = rows.studySet(account);
-        long firstItem = rows.studyItem(set, first, type);
-        long secondItem = rows.studyItem(set, second, type);
+        long firstItem = rows.studyItem(set, first, part6);
+        long secondItem = rows.studyItem(set, second, part6);
         rows.groupDraft(set, group);
 
         assertOnlyOneSaved(() -> {

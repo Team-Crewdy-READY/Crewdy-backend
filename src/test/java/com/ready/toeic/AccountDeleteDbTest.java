@@ -127,7 +127,7 @@ class AccountDeleteDbTest {
 
     private long learner() {
         long account = rows.account();
-        long type = rows.type();
+        long type = rows.type(6);
         long group = rows.group();
         long question = rows.question(type, group);
         long word = rows.word();
