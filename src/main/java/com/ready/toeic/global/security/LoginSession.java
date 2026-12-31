@@ -4,9 +4,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -87,16 +91,28 @@ public class LoginSession {
             return;
         }
         Instant now = clock.instant();
-        if (!now.isBefore(expiresAt) || !now.isBefore(lastUsedAt.plusSeconds(session.getMaxInactiveInterval())) || roleChanged(request)) {
+        Duration idle = Duration.ofSeconds(session.getMaxInactiveInterval());
+        if (ended(expiresAt, lastUsedAt, idle, now) || roleChanged(request)) {
             session.invalidate();
         } else if (!"true".equals(request.getHeader("X-Background"))) {   // 화면이 저절로 보낸 요청은 쓴 것이 아니다 (API명세서 1-1)
             session.setAttribute(LAST_USED_AT, now);
+            // 최장 시간이 지난 뒤에 세션의 줄이 오래 남지 않게 남은 시간까지만 둔다. 1초 미만은 올린다
+            session.setMaxInactiveInterval((int) Math.min(idle.toSeconds(), Duration.between(now, expiresAt).toSeconds() + 1));
         }
     }
 
-    /** 새 세션을 저장한 뒤에 센다. 동시에 로그인해도 모두 같은 순서로 골라 5개가 남는다. 시각이 같으면 번호로 가른다 */
+    private static boolean ended(Instant expiresAt, Instant lastUsedAt, Duration idle, Instant now) {
+        return !now.isBefore(expiresAt) || !now.isBefore(lastUsedAt.plus(idle));
+    }
+
+    /** 이미 끝난 세션은 세지 않고 지운다. 새 세션을 저장한 뒤에 센다. 동시에 로그인해도 모두 같은 순서로 골라 5개가 남는다. 시각이 같으면 번호로 가른다 */
     private void endLeastRecentlyUsed(long accountId) {
-        sessions.findByPrincipalName(Long.toString(accountId)).values().stream()
+        Instant now = clock.instant();
+        Map<Boolean, List<Session>> byEnded = sessions.findByPrincipalName(Long.toString(accountId)).values().stream()
+                .collect(Collectors.partitioningBy(s -> ended(s.getRequiredAttribute(EXPIRES_AT), s.getRequiredAttribute(LAST_USED_AT),
+                        s.getMaxInactiveInterval(), now)));
+        byEnded.get(true).forEach(s -> sessions.deleteById(s.getId()));
+        byEnded.get(false).stream()
                 .sorted(Comparator.comparing((Session s) -> s.<Instant>getRequiredAttribute(LAST_USED_AT)).thenComparing(Session::getId).reversed())
                 .skip(MAX_SESSIONS)
                 .forEach(s -> sessions.deleteById(s.getId()));

@@ -119,6 +119,31 @@ class LoginSessionDbTest {
     }
 
     @Test
+    @DisplayName("[D-098] 최장 시간이 지난 기기는 5대에 세지 않고 지우고, 세션은 최장 시간보다 오래 남지 않는다")
+    void 끝난_기기는_세지_않는다() throws Exception {
+        at(NOW);
+        Map<String, String> ended = device();
+        for (int day = 10; day <= 80; day += 10) {
+            at(NOW.plus(Duration.ofDays(day)));
+            assertThat(status(ended)).isEqualTo(200);
+        }
+        at(NOW.plus(Duration.ofDays(88)));
+        List<Map<String, String>> devices = new ArrayList<>(List.of(device(), device(), device(), device()));
+        // 곧 끝날 기기가 가장 최근에 쓴 기기다. 하루 남았으므로 하루 뒤까지만 남긴다
+        at(NOW.plus(Duration.ofDays(89)));
+        assertThat(status(ended)).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class))
+                .isEqualTo(86401);
+
+        at(NOW.plus(Duration.ofDays(90)));
+        devices.add(device());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class)).isEqualTo(5);
+        assertThat(devices.stream().map(this::status)).containsOnly(200);
+        assertThat(status(ended)).isEqualTo(401);
+    }
+
+    @Test
     @DisplayName("[D-098] 같은 계정으로 동시에 로그인해도 세션은 5개다")
     void 동시에_로그인해도_다섯_개다() {
         Mockito.when(currentRole.find(12)).thenReturn(Optional.of(Role.LEARNER));
