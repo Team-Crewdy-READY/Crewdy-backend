@@ -33,6 +33,22 @@ docker compose up -d --wait
 - Loki와 서버(`demo`, `prod`)의 콘솔에는 예외의 종류와 위치만 남고 글은 남지 않는다. 글은 개발 PC의 콘솔에서 본다. 라이브러리가 로그의 **문장**에 직접 넣은 값은 걸러지지 않으니, 찾으면 `application.yml`의 `logging.level`에서 끈다.
 - Loki가 꺼져 있으면 그동안의 로그는 버린다. 요청은 그대로 처리한다. 앱을 끄기 직전 1초쯤의 로그도 Loki에 없을 수 있다. 켜지지 않은 까닭은 `docker logs`에서 본다.
 
+## 가짜 데이터
+
+문제, 단어, 학습자 L1~L3의 기록을 넣는다. 내용은 docs의 [가상데이터](https://github.com/Team-Crewdy-READY/Crewdy-docs/blob/develop/docs/03-design/가상데이터.md)와 같다. 앱을 한 번 켜서 표를 만든 뒤에 실행한다.
+
+```
+docker compose up -d --wait
+docker compose exec mysql sh -c "cd /seed && sh seed.sh"
+```
+
+- **실행하면 DB의 모든 기록을 지우고 처음 상태로 되돌린다.** 직접 넣은 기록과 등록한 문제도 지워진다. 초기화할 때도 같은 명령을 쓴다.
+- `example.com`이 아닌 이메일의 계정이 있으면 아무것도 지우지 않고 `only_example_com_accounts` 오류로 멈춘다.
+- 날짜는 가상데이터의 01-13(수)을 가장 최근 수요일로 옮긴다. 날짜에 기대는 테스트는 `Clock`을 고정한다.
+- 비밀번호가 비어 있어 아직 L1~L3으로 로그인할 수 없다. Q101부터는 "가짜 문장 101"처럼 자동으로 채운 문제다.
+- **가상데이터와 다른 점:** Q101부터도 공개 상태라 L1과 L3의 새 세트에 나올 수 있다. 그래서 L1의 첫 세트와 "새 문제가 4개뿐"인 시나리오는 문서대로 나오지 않는다. 맞추는 방법은 docs#180에서 정한다 ❓
+- 배포 이미지에는 들어가지 않는다. **운영 DB에서 실행하지 않는다.**
+
 ## 새 API를 만들 때
 
 - 권한은 `global/security/SecurityConfig`에 있다. docs의 API명세서 1-8 표와 `PermissionTest`에 함께 더한다. 더하지 않으면 로그인해도 403이다.
