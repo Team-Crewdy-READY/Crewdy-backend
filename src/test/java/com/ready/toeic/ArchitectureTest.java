@@ -15,10 +15,11 @@ import java.util.stream.Stream;
 import static com.tngtech.archunit.base.DescribedPredicate.not;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 /**
  * 부를 수 있는 영역의 표는 docs 레포의 코드컨벤션_BE 1장이 원본이고, 검사하는 코드는 이 파일이 원본이다.
- * 도메인 순환, domain, 나눈 모델, application 규칙은 검사할 클래스가 없으면 실패하므로 그 계층의 첫 클래스와 함께 넣는다.
+ * application 규칙은 검사할 클래스가 없으면 실패하므로 그 계층의 첫 클래스와 함께 넣는다.
  */
 @AnalyzeClasses(packages = "com.ready.toeic", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
@@ -71,6 +72,18 @@ class ArchitectureTest {
     static final ArchRule global은_도메인을_모른다 = noClasses().that().resideInAPackage(ROOT + "global..")
             .should().dependOnClassesThat().resideInAnyPackage(ROOT + "account..", ROOT + "content..", ROOT + "learning..", ROOT + "ai..")
             .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule 도메인_사이에_순환이_없다 = slices().matching(ROOT + "(*)..").should().beFreeOfCycles();
+
+    @ArchTest
+    static final ArchRule domain은_바깥_계층을_모른다 = noClasses().that().resideInAPackage("..domain..")
+            .should().dependOnClassesThat().resideInAnyPackage("..application..", "..infrastructure..", "..presentation..");
+
+    @ArchTest
+    static final ArchRule 나눈_모델은_Spring과_JPA를_모른다 = noClasses()
+            .that().resideInAPackage("..domain..").and().resideOutsideOfPackage("..domain.entity..")
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework..", "jakarta.persistence..");
 
     @ArchTest
     static final ArchRule 지금은_Clock에서만_얻는다 = noClasses().should().callMethodWhere(DescribedPredicate.describe(
