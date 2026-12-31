@@ -123,6 +123,19 @@ class QuestionPickerTest {
     }
 
     @Test
+    @DisplayName("[D-063] 묶음은 지금까지 푼 수가 아니라 이번 세트에 담긴 수로 견준다")
+    void 묶음은_이번_세트만_센다() {
+        solved(5, 9, 5, 5, 5, 5, 5, 5);
+        assertCounts(pick(1), 1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    @Test
+    @DisplayName("[D03] 절반의 나머지는 버린다")
+    void 절반은_버림() {
+        assertThat(counts(pick(5, 전치사)).get(4)).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("[D03] 문제가 없는 유형은 건너뛰고 추천 이유에도 없다")
     void 빈_유형은_건너뜀() {
         stock[0] = 0;
@@ -186,6 +199,15 @@ class QuestionPickerTest {
     void 순서를_섞는다() {
         List<Long> typeOrder = pick(20).picks().stream().map(pick -> pick.question().typeId()).toList();
         assertThat(typeOrder).isNotEqualTo(typeOrder.stream().sorted().toList());
+    }
+
+    @Test
+    @DisplayName("[D03] 고른 문제가 같아도 무작위 값이 다르면 순서가 다르다")
+    void 순서도_무작위_값을_따른다() {
+        Arrays.fill(stock, 1);
+        List<Long> seven = ids(QuestionPicker.pick(8, LEVEL, types(), List.of(), candidates(), new Random(7)));
+        List<Long> eight = ids(QuestionPicker.pick(8, LEVEL, types(), List.of(), candidates(), new Random(8)));
+        assertThat(seven).containsExactlyInAnyOrderElementsOf(eight).isNotEqualTo(eight);
     }
 
     @Test
