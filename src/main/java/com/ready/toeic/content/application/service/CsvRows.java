@@ -7,6 +7,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -96,9 +97,9 @@ final class CsvRows {
         return value.matches("[\\s\\p{Z}\\p{Cc}\\p{Cf}]*");
     }
 
-    /** DB는 값을 견줄 때 보이지 않는 글자를 무시한다. 파일 안의 중복을 볼 때도 뺀다 */
+    /** DB는 값을 견줄 때 이런 보이지 않는 글자를 무시한다. 파일 안의 중복을 볼 때도 뺀다 */
     static String withoutInvisible(String value) {
-        return value.replaceAll("[\\p{Cc}\\p{Cf}\\x{FE00}-\\x{FE0F}]", "");
+        return value.replaceAll("[\\p{Cc}\\p{Cf}\\x{034F}\\x{FE00}-\\x{FE0F}]", "");
     }
 
     /** 틀린 줄이 하나라도 있으면 모두 알리고 멈춘다 */
@@ -131,6 +132,12 @@ final class CsvRows {
         String get(String name) {
             String value = values.get(name);
             return value == null || value.isEmpty() ? null : value;
+        }
+
+        /** 화면에서 똑같이 보이는 값을 한 가지로 맞춘다. 여러 가지 공백은 보통 공백 하나로 바꾼다 */
+        void tidy(String name) {
+            values.computeIfPresent(name, (key, value) ->
+                    withoutInvisible(Normalizer.normalize(value, Normalizer.Form.NFC).replaceAll("[\\s\\p{Z}]+", " ")).strip());
         }
 
         String require(String name) {

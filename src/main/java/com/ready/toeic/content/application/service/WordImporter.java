@@ -3,7 +3,6 @@ package com.ready.toeic.content.application.service;
 import com.ready.toeic.content.domain.ImportKind;
 import com.ready.toeic.content.domain.entity.Word;
 import com.ready.toeic.content.domain.entity.WordRepository;
-import java.text.Normalizer;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -50,8 +49,10 @@ class WordImporter implements FileImporter {
     }
 
     private static void check(CsvRows.Row row, Set<String> seen) {
+        // 대소문자가 다르면 다른 단어다. Polish와 polish는 뜻이 다르다
+        row.tidy("word");
         String word = row.require("word", 100);
-        if (word != null && !seen.add(key(word))) {
+        if (word != null && !seen.add(word)) {
             row.error("word", "파일 안에 같은 단어가 있어요.");
         }
         row.require("meaning", 500);
@@ -72,16 +73,11 @@ class WordImporter implements FileImporter {
         if (names.isEmpty()) {
             return;
         }
-        Set<String> existing = words.findExisting(names).stream().map(WordImporter::key).collect(Collectors.toSet());
+        Set<String> existing = Set.copyOf(words.findExisting(names));
         for (CsvRows.Row row : csv.rows) {
-            if (row.get("word") != null && existing.contains(key(row.get("word")))) {
+            if (row.get("word") != null && existing.contains(row.get("word"))) {
                 row.error("word", "이미 등록한 단어예요.");
             }
         }
-    }
-
-    /** DB의 UNIQUE처럼 대소문자가 다르면 다른 단어다. Polish와 polish는 뜻이 다르다 */
-    private static String key(String word) {
-        return CsvRows.withoutInvisible(Normalizer.normalize(word, Normalizer.Form.NFC));
     }
 }
