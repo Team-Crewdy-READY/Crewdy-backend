@@ -203,6 +203,8 @@ class ContentAdminDbTest {
             {"status":"HIDDEN","reasonCode":"OTHER","reason":"\\u00a0\\u200b"} | reason
             {"status":"HIDDEN","reasonCode":"NONE","reason":"이유"}         | reasonCode
             {"status":"DRAFT","reason":"이유"}                              | status
+            {"status":1,"reasonCode":"OTHER","reason":"이유"}               | status
+            {"status":"HIDDEN","reasonCode":0,"reason":"이유"}              | reasonCode
             {"status":"PUBLISHED","reasonCode":"OTHER","reason":"이유"}     | reasonCode
             """)
     void 틀린_값(String body, String names) throws Exception {
