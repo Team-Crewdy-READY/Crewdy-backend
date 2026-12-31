@@ -8,7 +8,8 @@ id="deploytest$$"
 export CONTAINER="$id" NETWORK="$id" HTTP_PORT=${TEST_HTTP_PORT:-18080} MANAGEMENT_PORT=${TEST_MANAGEMENT_PORT:-18081}
 export READY_SECONDS=6 LOCK_FILE="$tmp/lock" AWS_REGION=test SPRING_PROFILE=demo SECRET_NAME=test PARAMETER_PATH=/test FAKE="$tmp"
 cleanup() {
-  docker rm -f "$id" "$id-previous" >/dev/null 2>&1
+  docker rm -f "$id" "$id-previous" "$id-mysql" >/dev/null 2>&1
+  docker volume rm "$id-mysql" >/dev/null 2>&1
   docker network rm "$id" >/dev/null 2>&1
   docker images "$id/app" --format '{{.Repository}}:{{.Tag}}' | xargs -r docker rmi -f >/dev/null 2>&1
   rm -rf "$tmp"
@@ -115,6 +116,53 @@ ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] 
 ( flock 8; IMAGE="$id/app:v1" bash "$here/run-container.sh" >"$tmp/out" 2>&1 ) 8>"$tmp/lock"; rc=$?
 ok "배포가 겹치면 뒤의 것이 멈춘다" '[ $rc -ne 0 ] && grep -q "진행 중" "$tmp/out" && [ "$(started)" = "$before" ]'
 ok "비밀값이 출력에 없다" 'grep -q "되돌렸습니다" "$tmp/all" && ! grep -q top-secret "$tmp/all"'
+
+echo "# demo-mysql.sh"
+db="$id-mysql"
+# $1: DB 주소, $2: 계정, $3: 비밀번호
+db_secret() { printf 'SPRING_DATASOURCE_URL=%s\r\nSPRING_DATASOURCE_USERNAME=%s\r\nSPRING_DATASOURCE_PASSWORD=%s\r\n' "$1" "$2" "$3" >"$tmp/secret"; }
+db_run() {
+  CONTAINER="$db" VOLUME="$db" bash "$here/demo-mysql.sh" "${1-team-x}" "${2-test}" >"$tmp/out" 2>&1
+  local rc=$?
+  cat "$tmp/out" >>"$tmp/db-all"
+  return $rc
+}
+# 앱처럼 같은 네트워크의 다른 컨테이너에서 mysql이라는 이름으로 접속한다
+sql() { "$real_docker" run --rm --network "$id" -e MYSQL_PWD="$pw" mysql:9.7 mysql -hmysql -uapp toeic_demo -Ne "$1" 2>/dev/null; }
+db_none() { ! "$real_docker" container inspect "$db" >/dev/null 2>&1 && ! "$real_docker" volume inspect "$db" >/dev/null 2>&1; }
+db_started() { "$real_docker" inspect -f '{{.State.StartedAt}}' "$db"; }
+url=jdbc:mysql://mysql:3306/toeic_demo; pw='p@ss $w=0"rd'
+: >"$tmp/docker.log"; : >"$tmp/aws.log"
+for bad in "jdbc:mysql://mysql:3306/toeic|app|$pw|DB 이름이 _demo로" "jdbc:mysql://mysql:3306/toeic_demo2|app|$pw|DB 이름이 _demo로" \
+  "jdbc:mysql://rds.example.com:3306/toeic_demo|app|$pw|형식이 아닙니다" "|app|$pw|형식이 아닙니다" \
+  "$url||$pw|비어 있습니다" "$url|app||비어 있습니다" "$url|root|$pw|root를 쓸 수 없습니다"; do
+  IFS='|' read -r u n p message <<<"$bad"
+  db_secret "$u" "$n" "$p"; db_run; rc=$?
+  ok "멈추고 아무것도 만들지 않는다: 주소 '$u', 계정 '$n', 비밀번호 $([ -n "$p" ] && echo 있음 || echo 없음)" '[ $rc -ne 0 ] && grep -q "$message" "$tmp/out" && db_none'
+done
+db_secret "$url" app "$pw"
+touch "$tmp/no-secret"; db_run; rc=$?; rm "$tmp/no-secret"
+ok "비밀값을 읽지 못하면 아무것도 만들지 않는다" '[ $rc -ne 0 ] && grep -q "비밀값을 읽지 못했습니다" "$tmp/out" && db_none'
+db_run "" test; rc=$?; db_run team-x ""; rc2=$?
+ok "서비스 이름이나 리전이 없으면 멈춘다" '[ $rc -ne 0 ] && [ $rc2 -ne 0 ] && db_none'
+db_run; rc=$?
+ok "처음 켜면 앱의 계정으로 접속된다" '[ $rc -eq 0 ] && sql "create table t (a varchar(9)); insert into t values (\"가\")" && [ "$(sql "select a from t")" = 가 ]'
+ok "시연의 비밀값만 읽는다" 'grep -q -- "--secret-id team-x/demo/backend --region test" "$tmp/aws.log" && ! grep -q production "$tmp/aws.log"'
+ok "바깥에 포트를 열지 않는다" '[ "$("$real_docker" inspect -f "{{.HostConfig.PortBindings}} {{.HostConfig.PublishAllPorts}}" "$db")" = "map[] false" ]'
+ok "메모리와 로그 크기에 상한이 있고 서버를 다시 켜면 함께 켜진다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Config}}" "$db" | grep -q "^629145600 unless-stopped .*max-size:10m"'
+before=$(db_started); db_run; rc=$?
+ok "두 번 실행해도 다시 켜지지 않고 데이터가 남는다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ] && [ "$(sql "select a from t")" = 가 ]'
+secret; run v1; rc=$?
+ok "앱을 배포해도 MySQL은 그대로다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ]'
+"$real_docker" stop "$db" >/dev/null; db_secret "$url" app "$pw"; db_run; rc=$?
+ok "꺼져 있으면 다시 켠다" '[ $rc -eq 0 ] && [ "$(sql "select a from t")" = 가 ]'
+db_secret "$url" app new-secret; db_run; rc=$?
+ok "비밀값의 비밀번호만 바꾸면 까닭을 알리고 멈춘다" '[ $rc -ne 0 ] && grep -q "이미 만든 DB에는 적용되지 않습니다" "$tmp/out"'
+root_pw=$("$real_docker" exec "$db" printenv MYSQL_ROOT_PASSWORD)
+"$real_docker" logs "$db" >"$tmp/db-log" 2>&1
+ok "비밀번호가 출력, 명령 인자, MySQL 로그에 없다" '[ -n "$root_pw" ] && grep -q "run -d --name $db" "$tmp/docker.log" && ! grep -qF -e "$pw" -e new-secret -e "$root_pw" "$tmp/db-all" "$tmp/docker.log" "$tmp/db-log"'
+"$real_docker" rm -f "$db" >/dev/null; db_secret "$url" app "$pw"; db_run; rc=$?
+ok "컨테이너를 지우고 다시 만들어도 데이터가 남는다" '[ $rc -eq 0 ] && [ "$(sql "select a from t")" = 가 ]'
 
 echo "# deploy.sh"
 export SERVICE_NAME=team-x REGISTRY=reg POLL_SECONDS=0
