@@ -135,29 +135,33 @@ url=jdbc:mysql://mysql:3306/toeic_demo; pw='p@ss $w=0"rd'
 : >"$tmp/docker.log"; : >"$tmp/aws.log"
 for bad in "jdbc:mysql://mysql:3306/toeic|app|$pw|DB 이름이 _demo로" "jdbc:mysql://mysql:3306/toeic_demo2|app|$pw|DB 이름이 _demo로" \
   "jdbc:mysql://rds.example.com:3306/toeic_demo|app|$pw|형식이 아닙니다" "|app|$pw|형식이 아닙니다" \
-  "$url||$pw|비어 있습니다" "$url|app||비어 있습니다" "$url|root|$pw|root를 쓸 수 없습니다"; do
+  "$url||$pw|비어 있습니다" "$url|app||비어 있습니다" "$url|root|$pw|root를 쓸 수 없습니다" \
+  "$url|app|a'b|작은따옴표" "$url|app|a\\b|작은따옴표"; do
   IFS='|' read -r u n p message <<<"$bad"
   db_secret "$u" "$n" "$p"; db_run; rc=$?
-  ok "멈추고 아무것도 만들지 않는다: 주소 '$u', 계정 '$n', 비밀번호 $([ -n "$p" ] && echo 있음 || echo 없음)" '[ $rc -ne 0 ] && grep -q "$message" "$tmp/out" && db_none'
+  ok "멈추고 아무것도 만들지 않는다: 주소 '$u', 계정 '$n', 비밀번호 '$p'" '[ $rc -ne 0 ] && grep -q "$message" "$tmp/out" && db_none'
 done
 db_secret "$url" app "$pw"
 touch "$tmp/no-secret"; db_run; rc=$?; rm "$tmp/no-secret"
 ok "비밀값을 읽지 못하면 아무것도 만들지 않는다" '[ $rc -ne 0 ] && grep -q "비밀값을 읽지 못했습니다" "$tmp/out" && db_none'
 db_run "" test; rc=$?; db_run team-x ""; rc2=$?
 ok "서비스 이름이나 리전이 없으면 멈춘다" '[ $rc -ne 0 ] && [ $rc2 -ne 0 ] && db_none'
+"$real_docker" rm -f "$id" >/dev/null; "$real_docker" network rm "$id" >/dev/null   # 앱을 배포한 적이 없는 새 서버
 db_run; rc=$?
-ok "처음 켜면 앱의 계정으로 접속된다" '[ $rc -eq 0 ] && sql "create table t (a varchar(9)); insert into t values (\"가\")" && [ "$(sql "select a from t")" = 가 ]'
+ok "네트워크도 없는 새 서버에서 처음 켜면 앱의 계정으로 접속된다" '[ $rc -eq 0 ] && sql "create table t (a varchar(9)); insert into t values (\"가\")" && [ "$(sql "select a from t")" = 가 ]'
 ok "시연의 비밀값만 읽는다" 'grep -q -- "--secret-id team-x/demo/backend --region test" "$tmp/aws.log" && ! grep -q production "$tmp/aws.log"'
 ok "바깥에 포트를 열지 않는다" '[ "$("$real_docker" inspect -f "{{.HostConfig.PortBindings}} {{.HostConfig.PublishAllPorts}}" "$db")" = "map[] false" ]'
 ok "메모리와 로그 크기에 상한이 있고 서버를 다시 켜면 함께 켜진다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Config}}" "$db" | grep -q "^629145600 unless-stopped .*max-size:10m"'
 before=$(db_started); db_run; rc=$?
 ok "두 번 실행해도 다시 켜지지 않고 데이터가 남는다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ] && [ "$(sql "select a from t")" = 가 ]'
 secret; run v1; rc=$?
-ok "앱을 배포해도 MySQL은 그대로다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ]'
+ok "앱을 배포해도 MySQL은 그대로다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ] && [ "$(sql "select a from t")" = 가 ]'
 "$real_docker" stop "$db" >/dev/null; db_secret "$url" app "$pw"; db_run; rc=$?
 ok "꺼져 있으면 다시 켠다" '[ $rc -eq 0 ] && [ "$(sql "select a from t")" = 가 ]'
 db_secret "$url" app new-secret; db_run; rc=$?
 ok "비밀값의 비밀번호만 바꾸면 까닭을 알리고 멈춘다" '[ $rc -ne 0 ] && grep -q "이미 만든 DB에는 적용되지 않습니다" "$tmp/out"'
+db_secret "${url%_demo}2_demo" app "$pw"; db_run; rc=$?
+ok "비밀값의 DB 이름만 바꿔도 까닭을 알리고 멈춘다" '[ $rc -ne 0 ] && grep -q "이미 만든 DB에는 적용되지 않습니다" "$tmp/out"'
 root_pw=$("$real_docker" exec "$db" printenv MYSQL_ROOT_PASSWORD)
 "$real_docker" logs "$db" >"$tmp/db-log" 2>&1
 ok "비밀번호가 출력, 명령 인자, MySQL 로그에 없다" '[ -n "$root_pw" ] && grep -q "run -d --name $db" "$tmp/docker.log" && ! grep -qF -e "$pw" -e new-secret -e "$root_pw" "$tmp/db-all" "$tmp/docker.log" "$tmp/db-log"'

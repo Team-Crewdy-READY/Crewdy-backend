@@ -31,6 +31,9 @@ MYSQL_DATABASE=${BASH_REMATCH[1]}
   stop "SPRING_DATASOURCE_USERNAME이나 SPRING_DATASOURCE_PASSWORD가 비어 있습니다."
 [[ $MYSQL_USER != root ]] || stop "앱의 계정으로 root를 쓸 수 없습니다."
 
+# MySQL 이미지가 값을 SQL에 그대로 넣는다. 처음 켜기가 깨지거나 다른 비밀번호로 저장된다
+[[ $MYSQL_USER$MYSQL_PASSWORD != *[\'\\]* ]] || stop "계정과 비밀번호에 작은따옴표(')와 역슬래시(\\)는 쓸 수 없습니다."
+
 # 2. 컨테이너가 있으면 켜기만 한다. 없으면 만든다. 바깥에 포트를 열지 않는다(-p 없음)
 docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 if docker container inspect "$CONTAINER" >/dev/null 2>&1; then

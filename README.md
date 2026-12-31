@@ -51,7 +51,7 @@ docker compose up -d --wait
 
 **시연 서버의 MySQL**은 서버를 만든 뒤 **앱을 배포하기 전에** 한 번 켠다. 순서가 바뀌면 앱이 DB를 기다리다 2분이 지나 배포가 실패로 끝난다. 운영은 RDS를 쓰므로 실행하지 않는다.
 
-1. Secrets Manager의 `<SERVICE_NAME>/demo/backend`에 세 줄을 넣는다. `SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/toeic_demo`, `SPRING_DATASOURCE_USERNAME`(`root`는 안 된다), `SPRING_DATASOURCE_PASSWORD`. DB 이름이 `_demo`로 끝나지 않으면 멈춘다.
+1. Secrets Manager의 `<SERVICE_NAME>/demo/backend`에 세 줄을 넣는다. `SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/toeic_demo`, `SPRING_DATASOURCE_USERNAME`(`root`는 안 된다), `SPRING_DATASOURCE_PASSWORD`(작은따옴표와 역슬래시는 안 된다). DB 이름이 `_demo`로 끝나지 않으면 멈춘다.
 2. Session Manager로 시연 서버에 접속해 실행한다. `<커밋>`은 `develop`에 머지된 커밋 번호다.
 
    ```bash
@@ -62,6 +62,7 @@ docker compose up -d --wait
 - 여러 번 실행해도 데이터를 지우지 않는다. 데이터는 볼륨 `toeic-mysql`에 있다. 서버를 다시 켜면 MySQL도 함께 켜진다.
 - **비밀번호를 바꿀 때는 DB에서 먼저 바꾼다.** 비밀값만 바꾸면 이미 만든 DB에는 적용되지 않는다. 시연 서버에서 `sudo docker exec -it mysql mysql -u<계정> -p`로 들어가 `ALTER USER USER() IDENTIFIED BY '<새 비밀번호>';`를 실행하고, 비밀값을 바꾼 뒤 앱을 다시 배포한다.
 - 메모리 같은 설정을 바꿀 때는 `sudo docker stop mysql && sudo docker rm mysql`로 컨테이너만 지우고 새 스크립트를 실행한다. 볼륨은 지우지 않는다.
+- **처음 켜는 도중에 끊겨** 계속 로그인하지 못하면 DB가 덜 만들어진 것이다. 이때만 컨테이너를 지운 뒤 `sudo docker volume rm toeic-mysql`로 볼륨도 지우고 다시 실행한다. 볼륨을 지우면 데이터가 모두 없어진다.
 
 - **수업용 공용 계정에는 가짜 데이터만 둔다.** 팀 밖의 사람도 자원을 볼 수 있다. 공용 Gmail의 비밀번호, AI 키, Slack 주소는 넣지 않는다 (docs의 아키텍처 9-6).
 - **배포:** `develop`이나 `main`에 머지하면 이미지가 만들어진다. Actions > deploy > Run workflow에서 환경을 고른다. 운영은 브랜치를 `main`으로 고르고 승인을 받는다.
