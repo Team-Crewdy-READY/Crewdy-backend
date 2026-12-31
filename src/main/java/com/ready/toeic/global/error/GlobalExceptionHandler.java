@@ -1,5 +1,6 @@
 package com.ready.toeic.global.error;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -13,6 +14,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -50,7 +52,7 @@ class GlobalExceptionHandler {
     ResponseEntity<ErrorBody> handle(HandlerMethodValidationException e) {
         return invalid(e.getParameterValidationResults().stream()
                 .flatMap(r -> r.getResolvableErrors().stream()
-                        .map(m -> new ErrorBody.Field(r.getMethodParameter().getParameterName(), m.getDefaultMessage()))).toList());
+                        .map(m -> new ErrorBody.Field(m instanceof FieldError f ? f.getField() : r.getMethodParameter().getParameterName(), m.getDefaultMessage()))).toList());
     }
 
     @ExceptionHandler
@@ -88,11 +90,9 @@ class GlobalExceptionHandler {
     @ExceptionHandler
     ResponseEntity<ErrorBody> handle(Exception e) {
         if (e instanceof ErrorResponse spring && spring.getStatusCode().is4xxClientError()) {
-            CommonErrorCode code = CommonErrorCode.of(spring.getStatusCode().value());
-            HttpStatusCode status = code == CommonErrorCode.UNSUPPORTED_REQUEST ? spring.getStatusCode() : code.status();
-            return respond(code, status, spring.getHeaders(), List.of());
+            return respond(spring.getStatusCode().value(), spring.getHeaders());
         }
-        log.error("처리하지 못한 오류", e);
+        log.error("처리하지 못한 오류", withoutSqlMessage(e));
         return respond(CommonErrorCode.INTERNAL_ERROR);
     }
 
@@ -100,7 +100,26 @@ class GlobalExceptionHandler {
         return respond(CommonErrorCode.INVALID_INPUT, CommonErrorCode.INVALID_INPUT.status(), HttpHeaders.EMPTY, fields);
     }
 
-    static ResponseEntity<ErrorBody> respond(CommonErrorCode code) {
+    /** DB 오류의 글에는 저장하려던 이메일 같은 값이 들어 있다 (예: Duplicate entry). 종류와 위치만 남긴다 */
+    private static Throwable withoutSqlMessage(Exception e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql) {
+                Exception safe = new Exception("%s (SQLState %s, 오류 번호 %d)".formatted(e.getClass().getName(), sql.getSQLState(), sql.getErrorCode()));
+                safe.setStackTrace(e.getStackTrace());
+                return safe;
+            }
+        }
+        return e;
+    }
+
+    /** Spring이나 Tomcat이 정한 상태로 응답한다 */
+    static ResponseEntity<ErrorBody> respond(int status, HttpHeaders headers) {
+        CommonErrorCode code = CommonErrorCode.of(status);
+        // 이 코드만 상태가 여럿이다 (405, 406, 415)
+        return respond(code, code == CommonErrorCode.UNSUPPORTED_REQUEST ? HttpStatusCode.valueOf(status) : code.status(), headers, List.of());
+    }
+
+    private static ResponseEntity<ErrorBody> respond(CommonErrorCode code) {
         return respond(code, code.status(), HttpHeaders.EMPTY, List.of());
     }
 

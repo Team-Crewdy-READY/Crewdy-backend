@@ -2,6 +2,7 @@ package com.ready.toeic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ready.toeic.global.security.CurrentRole;
 import com.ready.toeic.global.security.LoginSession;
 import com.ready.toeic.global.security.Role;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,10 +32,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
 @Import({TestcontainersConfiguration.class, LoginSessionDbTest.Api.class})
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "management.server.port=0")
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {"management.server.port=0", "spring.servlet.multipart.max-file-size=1KB"})
 class LoginSessionDbTest {
 
     static final Instant NOW = Instant.parse("2027-01-13T00:00:00Z");
@@ -43,6 +46,9 @@ class LoginSessionDbTest {
 
     @MockitoBean
     Clock clock;
+
+    @MockitoBean
+    CurrentRole currentRole;
 
     final HttpClient client = HttpClient.newHttpClient();
     final Map<String, String> cookies = new HashMap<>();
@@ -78,8 +84,10 @@ class LoginSessionDbTest {
         send("GET", "/api/me");
         login("LEARNER");
         String session = cookies.get("JSESSIONID");
+        String token = cookies.get("XSRF-TOKEN");
 
         assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(200);
+        assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(token);
 
         cookies.put("JSESSIONID", session);
         assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
@@ -106,6 +114,30 @@ class LoginSessionDbTest {
     }
 
     @Test
+    @DisplayName("[API 1-8] 역할이 바뀌거나 계정이 없어지면 다음 요청은 401이다")
+    void 역할은_지금_값을_본다() throws Exception {
+        for (Optional<Role> now : List.of(Optional.of(Role.LEARNER), Optional.<Role>empty())) {
+            cookies.clear();
+            send("GET", "/api/me");
+            login("CONTENT_ADMIN");
+            assertThat(send("GET", "/api/me").statusCode()).isEqualTo(200);
+            Mockito.when(currentRole.find(12)).thenReturn(now);
+            assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 파일이 너무 크면 413 FILE_TOO_LARGE다")
+    void 큰_파일은_413이다() throws Exception {
+        send("GET", "/api/me");
+        login("CONTENT_ADMIN");
+        String file = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.csv\"\r\n\r\n" + "a".repeat(2000) + "\r\n--b--\r\n";
+        HttpResponse<String> response = send("POST", "/api/admin/words/import", file, "Content-Type", "multipart/form-data; boundary=b");
+        assertThat(response.statusCode()).isEqualTo(413);
+        assertThat(response.body()).isEqualTo("{\"code\":\"FILE_TOO_LARGE\",\"message\":\"파일이 너무 커요.\",\"fields\":[]}");
+    }
+
+    @Test
     @DisplayName("[D-098] 쓰지 않으면 학습자는 14일, 관리자는 2시간 뒤에 끝나게 정한다")
     void 쓰지_않는_시간을_정한다() throws Exception {
         send("GET", "/api/me");
@@ -127,7 +159,7 @@ class LoginSessionDbTest {
         send("GET", "/api/me");
         login("LEARNER");
         // 지어낸 값, CloudFront가 붙인 사용자 주소, ALB가 붙인 CloudFront의 VPC 안 주소
-        assertThat(send("GET", "/api/me/plan", "X-Forwarded-For", "198.51.100.1, 203.0.113.9, 10.0.0.5").body()).isEqualTo("203.0.113.9");
+        assertThat(send("GET", "/api/me/plan", "", "X-Forwarded-For", "198.51.100.1, 203.0.113.9, 10.0.0.5").body()).isEqualTo("203.0.113.9");
     }
 
     @Test
@@ -155,13 +187,18 @@ class LoginSessionDbTest {
     }
 
     private HttpResponse<String> login(String role) throws Exception {
+        Mockito.when(currentRole.find(12)).thenReturn(Optional.of(Role.valueOf(role)));
         return send("POST", "/api/auth/login?role=" + role);
     }
 
+    private HttpResponse<String> send(String method, String path) throws Exception {
+        return send(method, path, "");
+    }
+
     /** 쿠키를 브라우저처럼 보관하고, 쓰기에는 토큰을 헤더에 넣는다. HttpClient의 쿠키 상자는 http에서 Secure 쿠키를 보내지 않는다 */
-    private HttpResponse<String> send(String method, String path, String... headers) throws Exception {
+    private HttpResponse<String> send(String method, String path, String body, String... headers) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .method(method, HttpRequest.BodyPublishers.noBody());
+                .method(method, HttpRequest.BodyPublishers.ofString(body));
         if (headers.length > 0) {
             request.headers(headers);
         }
@@ -192,6 +229,10 @@ class LoginSessionDbTest {
         int login(@RequestParam Role role, HttpServletRequest request, HttpServletResponse response) {
             loginSession.start(12, role, request, response);
             return request.getSession().getMaxInactiveInterval();
+        }
+
+        @PostMapping("/api/admin/words/import")
+        void upload(@RequestParam MultipartFile file) {
         }
 
         @PostMapping("/api/auth/logout")

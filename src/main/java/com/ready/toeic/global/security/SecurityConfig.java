@@ -91,7 +91,7 @@ class SecurityConfig {
                         .accessDeniedHandler((request, response, ex) -> errors.resolveException(request, response, null, ex)))
                 // 두 필터는 Bean으로 만들지 않는다. Bean이면 Spring Boot가 보안 필터 밖에도 한 번 더 건다
                 .addFilterBefore((request, response, chain) -> {
-                    loginSession.endIfExpired((HttpServletRequest) request);
+                    loginSession.endIfStale((HttpServletRequest) request);
                     chain.doFilter(request, response);
                 }, SecurityContextHolderFilter.class)
                 .addFilterBefore((request, response, chain) -> {

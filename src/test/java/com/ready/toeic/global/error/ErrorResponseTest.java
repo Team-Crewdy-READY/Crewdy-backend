@@ -12,7 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ready.toeic.global.SecurityTestConfig;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +25,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.json.JsonCompareMode;
@@ -103,11 +106,26 @@ class ErrorResponseTest {
     }
 
     @Test
+    @DisplayName("[개발규칙 5장] DB 오류의 글에 든 이메일은 로그에 남지 않는다")
+    void DB_오류의_글은_로그에_없다(CapturedOutput output) throws Exception {
+        expect(get("/api/answers/1062"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
+        assertThat(output).contains("SQLState 23000", "오류 번호 1062", "ErrorResponseTest$Api.answer").doesNotContain("learner@example.com");
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 주소와 본문을 함께 검사해도 fields에는 본문의 칸 이름이 들어간다")
+    void 함께_검사해도_칸_이름이다() throws Exception {
+        expect(post("/api/reviews/0/answer").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"count\": 1}"), 400, """
+                {"code":"INVALID_INPUT","message":"입력한 내용을 확인해 주세요.",
+                 "fields":[{"name":"reviewId","message":"1부터예요."},{"name":"choice","message":"널이어서는 안됩니다"}]}""");
+    }
+
+    @Test
     @DisplayName("[API 1-6] JSON을 받지 않겠다는 요청에도 오류의 본문이 있다")
     void 다른_형식을_청해도_JSON이다() throws Exception {
         expect(get("/api/answers/409").accept(MediaType.TEXT_HTML), 409, body("ALREADY_ANSWERED", "이미 답을 낸 문제예요."));
         mvc.perform(get("/api/answers/409").accept(MediaType.TEXT_HTML)).andExpect(status().isUnauthorized())
-                .andExpect(content().json(body("UNAUTHENTICATED", "다시 로그인해 주세요.")));
+                .andExpect(content().json(body("UNAUTHENTICATED", "다시 로그인해 주세요."), JsonCompareMode.STRICT));
     }
 
     private static MockHttpServletRequestBuilder answer(String json) {
@@ -158,6 +176,10 @@ class ErrorResponseTest {
         void free(@Valid @RequestBody Request request) {
         }
 
+        @PostMapping("/api/reviews/{reviewId}/answer")
+        void review(@PathVariable @Min(value = 1, message = "1부터예요.") long reviewId, @Valid @RequestBody Request request) {
+        }
+
         @GetMapping("/api/answers")
         void answers(@RequestParam @Max(value = 50, message = "50까지예요.") int size) {
         }
@@ -167,6 +189,7 @@ class ErrorResponseTest {
             switch ((int) answerId) {
                 case 409 -> throw new AlreadyAnsweredException();
                 case 429 -> throw new TooManyAttemptsException(Duration.ofMillis(41_001));
+                case 1062 -> throw new DuplicateKeyException("insert", new SQLException("Duplicate entry 'learner@example.com'", "23000", 1062));
                 default -> throw new IllegalStateException("select secret from account");
             }
         }

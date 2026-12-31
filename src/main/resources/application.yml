@@ -39,6 +39,8 @@ springdoc:
       enabled: true   # 화면에서 보낼 때 X-XSRF-TOKEN을 붙인다
 
 logging:
+  level:
+    org.hibernate.orm.jdbc.error: off   # DB 오류의 글에는 이메일 같은 값이 들어 있다. 오류는 GlobalExceptionHandler가 남긴다
   pattern:
     correlation: "[%X{requestId:-} %X{accountId:-}] "
 

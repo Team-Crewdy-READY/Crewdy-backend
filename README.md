@@ -26,7 +26,7 @@ docker compose up -d --wait
 - 권한은 `global/security/SecurityConfig`에 있다. docs의 API명세서 1-8 표와 `PermissionTest`에 함께 더한다. 더하지 않으면 로그인해도 403이다.
 - 오류는 기능의 폴더에 `ErrorCode`를 구현한 enum을 두고, `BaseException`을 상속한 예외로 던진다.
 - 로그인한 계정의 번호는 `@AuthenticationPrincipal Long accountId`로 받는다. 요청에 있는 번호는 쓰지 않는다.
-- 로그인과 로그아웃은 `LoginSession`의 `start`와 `end`를 부른다.
+- 로그인과 로그아웃은 `LoginSession`의 `start`와 `end`를 부른다. 역할은 요청마다 `CurrentRole`로 다시 본다. `account`가 구현하기 전에는 로그인이 이어지지 않는다.
 
 ## Postman
 

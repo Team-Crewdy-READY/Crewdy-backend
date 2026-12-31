@@ -1,7 +1,9 @@
 package com.ready.toeic;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import jakarta.persistence.EntityManager;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -9,19 +11,27 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 
 /** 빈 MySQL에서 앱이 켜지고, 관리 주소가 관리 포트에만 있는지 본다. */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "management.server.port=0")
+@ExtendWith(OutputCaptureExtension.class)
 class ApplicationDbTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    EntityManager entityManager;
 
     @LocalManagementPort
     int managementPort;
@@ -42,7 +52,15 @@ class ApplicationDbTest {
     void 관리_포트는_상태와_메트릭만_연다() throws Exception {
         assertThat(get(managementPort, "/actuator/health").statusCode()).isEqualTo(200);
         assertThat(get(managementPort, "/actuator/prometheus").body()).contains("hikaricp_connections");
+        // 열지 않은 것은 보안 필터가 먼저 401로 막는다. 열리면 200이 된다
         assertThat(get(managementPort, "/actuator/env").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] Hibernate는 DB 오류의 글을 로그에 남기지 않는다")
+    void DB_오류의_글은_로그에_없다(CapturedOutput output) {
+        assertThatThrownBy(() -> entityManager.createNativeQuery("select 1 from no_such_table").getResultList()).hasStackTraceContaining("no_such_table");
+        assertThat(output).doesNotContain("no_such_table");
     }
 
     private static HttpResponse<String> get(int port, String path) throws IOException, InterruptedException {
