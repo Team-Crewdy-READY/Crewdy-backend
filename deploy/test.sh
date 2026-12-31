@@ -131,6 +131,9 @@ db_run() {
 sql() { "$real_docker" run --rm --network "$id" -e MYSQL_PWD="$pw" mysql:9.7 mysql -hmysql -uapp toeic_demo -Ne "$1" 2>/dev/null; }
 db_none() { ! "$real_docker" container inspect "$db" >/dev/null 2>&1 && ! "$real_docker" volume inspect "$db" >/dev/null 2>&1; }
 db_started() { "$real_docker" inspect -f '{{.State.StartedAt}}' "$db"; }
+# 위에서 이름을 덮어쓰므로 기본값은 따로 본다. 다르면 앱이 DB를 찾지 못한다
+default_network() { grep -o '^NETWORK=${NETWORK:-[^}]*}' "$here/$1"; }
+ok "네트워크의 기본값이 앱과 같다" '[ -n "$(default_network demo-mysql.sh)" ] && [ "$(default_network demo-mysql.sh)" = "$(default_network run-container.sh)" ]'
 url=jdbc:mysql://mysql:3306/toeic_demo; pw='p@ss $w=0"rd'
 : >"$tmp/docker.log"; : >"$tmp/aws.log"
 for bad in "jdbc:mysql://mysql:3306/toeic|app|$pw|DB 이름이 _demo로" "jdbc:mysql://mysql:3306/toeic_demo2|app|$pw|DB 이름이 _demo로" \
@@ -149,11 +152,13 @@ ok "서비스 이름이나 리전이 없으면 멈춘다" '[ $rc -ne 0 ] && [ $r
 "$real_docker" rm -f "$id" >/dev/null; "$real_docker" network rm "$id" >/dev/null   # 앱을 배포한 적이 없는 새 서버
 db_run; rc=$?
 ok "네트워크도 없는 새 서버에서 처음 켜면 앱의 계정으로 접속된다" '[ $rc -eq 0 ] && sql "create table t (a varchar(9)); insert into t values (\"가\")" && [ "$(sql "select a from t")" = 가 ]'
-ok "시연의 비밀값만 읽는다" 'grep -q -- "--secret-id team-x/demo/backend --region test" "$tmp/aws.log" && ! grep -q production "$tmp/aws.log"'
+ok "시연의 비밀값만 읽는다" 'grep -q -- "--secret-id team-x/demo/backend --region test --query SecretString --output text" "$tmp/aws.log" && ! grep -q production "$tmp/aws.log"'
 ok "바깥에 포트를 열지 않는다" '[ "$("$real_docker" inspect -f "{{.HostConfig.PortBindings}} {{.HostConfig.PublishAllPorts}}" "$db")" = "map[] false" ]'
 ok "메모리와 로그 크기에 상한이 있고 서버를 다시 켜면 함께 켜진다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Config}}" "$db" | grep -q "^629145600 unless-stopped .*max-size:10m"'
 before=$(db_started); db_run; rc=$?
 ok "두 번 실행해도 다시 켜지지 않고 데이터가 남는다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ] && [ "$(sql "select a from t")" = 가 ]'
+WAIT_SECONDS=0 db_run; rc=$?
+ok "시간 안에 켜지지 않으면 실패로 끝난다" '[ $rc -ne 0 ] && grep -q "안에 켜지지 않았습니다" "$tmp/out"'
 secret; run v1; rc=$?
 ok "앱을 배포해도 MySQL은 그대로다" '[ $rc -eq 0 ] && [ "$(db_started)" = "$before" ] && [ "$(sql "select a from t")" = 가 ]'
 "$real_docker" stop "$db" >/dev/null; db_secret "$url" app "$pw"; db_run; rc=$?
