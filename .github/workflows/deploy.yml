@@ -1,0 +1,75 @@
+# 배포 버튼 — Actions 탭 > deploy > Run workflow (D-114).
+#
+# - 운영은 Run workflow의 브랜치를 main으로 고르고, 승인자가 승인해야 시작한다.
+# - 되돌릴 때는 앞의 커밋 번호를 적어 다시 실행한다.
+# - 키는 GitHub 환경(demo, production)의 Secrets에 있다. 코드에 적지 않는다.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 배포할 곳
+        type: choice
+        options: [demo, production]
+        default: demo
+      commit:
+        description: 커밋 번호. 비우면 고른 브랜치의 마지막 커밋
+        type: string
+        required: false
+      urgent:
+        description: 23:45~00:10에도 운영을 배포 (급하게 되돌릴 때만)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+
+jobs:
+  check:   # 비밀값 없이 커밋부터 확인한다
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: commit
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          sha=$(bash deploy/check-commit.sh "$DEPLOY_ENV" "$COMMIT")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "배포할 곳: $DEPLOY_ENV · 커밋: $sha" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: 서버에 배포
+        env:
+          DEPLOY_ENV: ${{ inputs.environment }}
+          COMMIT: ${{ needs.check.outputs.sha }}
+          URGENT: ${{ inputs.urgent }}
+          SERVICE_NAME: ${{ secrets.SERVICE_NAME }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: bash deploy/deploy.sh

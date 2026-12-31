@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# 서버(EC2)에서 실행: 새 이미지로 컨테이너를 바꾸고, 켜지지 않으면 이전 컨테이너로 되돌린다.
+# IMAGE, SECRET_NAME, SPRING_PROFILE, AWS_REGION은 deploy.sh가 앞에 붙여 준다.
+# 표준 출력은 공개된 Actions 로그에 나온다. 앱 로그와 자세한 오류는 표준 오류(>&2)로만 보낸다.
+set -euo pipefail
+
+CONTAINER=${CONTAINER:-backend}
+PREVIOUS="$CONTAINER-previous"
+NETWORK=${NETWORK:-toeic}          # 시연 서버의 MySQL도 이 네트워크에 둔다
+HTTP_PORT=${HTTP_PORT:-8080}
+MANAGEMENT_PORT=${MANAGEMENT_PORT:-8081}   # 보안 그룹에서 모니터링 서버만 받는다
+MEMORY=${MEMORY:-1200m}
+READY_TRIES=${READY_TRIES:-60}     # 2초마다. 기본 2분
+
+exists() { docker container inspect "$1" >/dev/null 2>&1; }
+
+wait_ready() {
+  local i
+  for ((i = 0; i < READY_TRIES; i++)); do
+    # -f: 200번대가 아니면 실패로 본다
+    if curl -fsS -m 3 -o /dev/null "http://localhost:$HTTP_PORT/readyz" 2>/dev/null; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+# 두 배포가 겹치지 않게 한다
+exec 9>"${LOCK_FILE:-/var/lock/toeic-deploy.lock}"
+flock -n 9 || { echo "다른 배포가 진행 중입니다."; exit 1; }
+
+# 1. 앱을 멈추기 전에 이미지와 비밀값을 먼저 받는다. 여기서 실패하면 지금 앱은 그대로 돈다
+env_file=$(mktemp)   # 만든 계정만 읽을 수 있다
+trap 'rm -f "$env_file"' EXIT
+
+aws ecr get-login-password --region "$AWS_REGION" |
+  docker login --username AWS --password-stdin "${IMAGE%%/*}" >/dev/null 2>&1 ||
+  { echo "ECR에 로그인하지 못했습니다. 서버의 IAM 역할을 확인하세요."; exit 1; }
+docker pull --quiet "$IMAGE" >/dev/null || { echo "이미지를 받지 못했습니다."; exit 1; }
+
+aws secretsmanager get-secret-value --secret-id "$SECRET_NAME" --region "$AWS_REGION" \
+  --query SecretString --output text | tr -d '\r' >"$env_file" ||
+  { echo "비밀값을 읽지 못했습니다. 이름과 서버의 IAM 역할을 확인하세요."; exit 1; }
+grep -q '^SPRING_DATASOURCE_URL=.' "$env_file" ||
+  { echo "비밀값이 KEY=VALUE 형식이 아니거나 SPRING_DATASOURCE_URL이 없습니다."; exit 1; }
+
+docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
+
+# 2. 이전 컨테이너는 지우지 않고 이름만 바꿔 둔다
+if exists "$CONTAINER"; then
+  if exists "$PREVIOUS"; then docker rm -f "$PREVIOUS" >/dev/null; fi
+  # 처리하던 제출과 AI 분석이 끝나도록 30초까지 기다린다
+  docker stop -t 30 "$CONTAINER" >/dev/null
+  docker rename "$CONTAINER" "$PREVIOUS"
+fi
+
+# 3. 새 컨테이너를 켜고 확인한다. 프로필은 비밀값보다 여기서 준 것이 우선이다
+if docker run -d --name "$CONTAINER" --network "$NETWORK" --restart unless-stopped \
+  --stop-timeout 30 --memory "$MEMORY" \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  -p "$HTTP_PORT:8080" -p "$MANAGEMENT_PORT:8081" \
+  --env-file "$env_file" -e SPRING_PROFILES_ACTIVE="$SPRING_PROFILE" \
+  -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60 \
+  "$IMAGE" >/dev/null && wait_ready; then
+  if exists "$PREVIOUS"; then docker rm -f "$PREVIOUS" >/dev/null; fi
+  # 이 앱의 옛 이미지만 지운다. 되돌릴 때는 ECR에서 다시 받는다
+  docker images "${IMAGE%:*}" --format '{{.Repository}}:{{.Tag}}' | grep -vxF "$IMAGE" |
+    xargs -r docker rmi >/dev/null 2>&1 || true
+  echo "새 버전이 켜졌습니다: ${IMAGE##*:}"
+  exit 0
+fi
+
+# 4. 되돌린다
+echo "새 버전이 켜지지 않았습니다. 앱 로그는 AWS 콘솔의 Run Command에서 봅니다."
+docker logs --tail 80 "$CONTAINER" >&2 || true
+docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+if ! exists "$PREVIOUS"; then
+  echo "되돌릴 이전 버전이 없습니다."
+  exit 1
+fi
+docker rename "$PREVIOUS" "$CONTAINER"
+docker start "$CONTAINER" >/dev/null
+if wait_ready; then
+  echo "이전 버전으로 되돌렸습니다."
+else
+  echo "이전 버전도 켜지지 않습니다. 서버를 바로 확인하세요."
+fi
+exit 1

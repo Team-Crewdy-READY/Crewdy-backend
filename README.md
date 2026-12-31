@@ -20,6 +20,25 @@ docker compose up -d --wait
 
 올리기 전에 `./gradlew build`를 돌린다. 테스트는 실제 MySQL을 Docker로 켜서 한다.
 
+## 배포
+
+구조와 순서는 docs 레포의 시스템설계 4-1·4-2에 있다. **키와 비밀번호는 코드에 적지 않는다.** GitHub 환경의 Secrets와 AWS Secrets Manager에만 둔다.
+
+처음 한 번 준비한다. **환경을 먼저 만들고 이 워크플로를 쓴다.**
+
+| 어디 | 무엇 |
+| --- | --- |
+| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME` |
+| GitHub 레포 변수 | `AWS_REGION`. 준비가 끝나면 `DEPLOY_ENABLED`를 `true`로 |
+| ECR 저장소 | `<SERVICE_NAME>-backend` |
+| EC2 이름 | `<SERVICE_NAME>-demo-backend`, `<SERVICE_NAME>-production-backend`. 사용자 데이터에 `deploy/ec2-user-data.sh` |
+| Secrets Manager | `<SERVICE_NAME>/demo/backend`, `<SERVICE_NAME>/production/backend`. 일반 텍스트로 한 줄에 `KEY=VALUE` 하나 |
+
+- **배포:** `develop`이나 `main`에 머지하면 이미지가 만들어진다. Actions > deploy > Run workflow에서 환경을 고른다. 운영은 브랜치를 `main`으로 고르고 승인을 받는다.
+- **실패:** 새 버전이 2분 안에 켜지지 않으면 이전 버전으로 되돌리고 실패로 끝난다.
+- **되돌리기:** 앞의 커밋 번호를 적어 다시 배포한다. DB는 되돌아가지 않는다.
+- **스크립트 검사:** Linux에서 `bash deploy/test.sh`. CI에서도 돈다.
+
 ## 아직 없는 것
 
 로그인과 보안, 오류 응답, `requestId`, API 문서, 첫 마이그레이션은 M1 이슈에서 만든다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**
