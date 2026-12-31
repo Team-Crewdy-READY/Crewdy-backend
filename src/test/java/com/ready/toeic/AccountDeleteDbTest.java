@@ -120,7 +120,7 @@ class AccountDeleteDbTest {
         String id = TestRows.unique();
         jdbc.update("""
                 INSERT INTO SPRING_SESSION (PRIMARY_ID, SESSION_ID, CREATION_TIME, LAST_ACCESS_TIME,
-                       MAX_INACTIVE_INTERVAL, EXPIRY_TIME, PRINCIPAL_NAME) VALUES (?, ?, 0, 0, 1800, 1800000, ?)""",
+                       MAX_INACTIVE_INTERVAL, EXPIRY_TIME, PRINCIPAL_NAME) VALUES (?, ?, 0, 0, 1800, 4102444800000, ?)""",
                 id, TestRows.unique(), String.valueOf(account));
         jdbc.update("INSERT INTO SPRING_SESSION_ATTRIBUTES VALUES (?, ?, ?)", id, "fake-" + account, new byte[] {1});
     }

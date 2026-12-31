@@ -13,6 +13,9 @@ spring:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  session:
+    jdbc:
+      flush-mode: immediate   # 로그인한 세션이 바로 저장돼야 동시에 로그인해도 5개를 넘지 않게 끊는다 (LoginSession)
   sql:
     init:
       mode: never

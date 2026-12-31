@@ -39,6 +39,8 @@ docker compose up -d --wait
 - 오류는 기능의 폴더에 `ErrorCode`를 구현한 enum을 두고, `BaseException`을 상속한 예외로 던진다.
 - 로그인한 계정의 번호는 `@AuthenticationPrincipal Long accountId`로 받는다. 요청에 있는 번호는 쓰지 않는다.
 - 로그인과 로그아웃은 `LoginSession`의 `start`와 `end`를 부른다. 역할은 요청마다 `CurrentRole`로 다시 본다. `account`가 구현하기 전에는 로그인이 이어지지 않는다.
+- 세션은 MySQL의 `SPRING_SESSION`에 있어 서버를 다시 켜도 로그인이 이어진다. 계정의 모든 기기를 끊을 때는 `LoginSession.endAll`을 **바꾼 값이 커밋된 뒤에** 부른다. 부른 쪽의 트랜잭션과 따로 저장된다. 탈퇴할 때 언제 지울지는 docs#171에서 정한다.
+- 화면이 저절로 보내는 요청에는 `X-Background: true`가 있다. 이 요청은 로그인이 이어지는 시간을 늘리지 않는다 (docs의 API명세서 1-1).
 
 ## Postman
 
@@ -84,4 +86,4 @@ docker compose up -d --wait
 
 ## 아직 없는 것
 
-로그인 API는 M1 이슈에서 만든다. 세션은 아직 메모리에 있어 서버를 다시 켜면 로그인이 풀린다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**
+로그인 API는 M1 이슈에서 만든다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**
