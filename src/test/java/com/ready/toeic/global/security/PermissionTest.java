@@ -41,6 +41,7 @@ class PermissionTest {
     @ParameterizedTest(name = "{0} {1}")
     @DisplayName("[API 1-8] 로그인 안 함, 학습자, 콘텐츠 관리자, 운영 관리자가 받는 상태가 권한표와 같다")
     @CsvSource(textBlock = """
+            GET,    /api/auth/consent,                        ALL
             POST,   /api/auth/email-codes,                    ALL
             POST,   /api/auth/signup,                         ALL
             POST,   /api/auth/login,                          ALL

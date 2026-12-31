@@ -57,6 +57,7 @@ class SecurityConfig {
                         .requestMatchers(GET, "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()   // 운영에서는 꺼져 404다
 
+                        .requestMatchers(GET, "/api/auth/consent").permitAll()
                         .requestMatchers(POST, "/api/auth/email-codes", "/api/auth/signup", "/api/auth/login", "/api/auth/password-resets").permitAll()
                         .requestMatchers(PUT, "/api/auth/password-resets").permitAll()
 
