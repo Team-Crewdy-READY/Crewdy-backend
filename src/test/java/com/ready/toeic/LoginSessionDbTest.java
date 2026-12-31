@@ -1,0 +1,212 @@
+package com.ready.toeic;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.ready.toeic.global.security.LoginSession;
+import com.ready.toeic.global.security.Role;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
+@Import({TestcontainersConfiguration.class, LoginSessionDbTest.Api.class})
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "management.server.port=0")
+class LoginSessionDbTest {
+
+    static final Instant NOW = Instant.parse("2027-01-13T00:00:00Z");
+
+    @LocalServerPort
+    int port;
+
+    @MockitoBean
+    Clock clock;
+
+    final HttpClient client = HttpClient.newHttpClient();
+    final Map<String, String> cookies = new HashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        Mockito.when(clock.instant()).thenReturn(NOW);
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 로그인하면 세션과 CSRF 토큰이 바뀌고 세션 쿠키는 HttpOnly, Secure, SameSite=Lax다")
+    void 로그인하면_세션이_바뀐다() throws Exception {
+        send("GET", "/api/me");
+        login("LEARNER");
+        String firstSession = cookies.get("JSESSIONID");
+        String firstToken = cookies.get("XSRF-TOKEN");
+
+        HttpResponse<String> again = login("LEARNER");
+
+        assertThat(cookies.get("JSESSIONID")).isNotEqualTo(firstSession);
+        assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(firstToken);
+        assertThat(again.headers().allValues("Set-Cookie")).filteredOn(c -> c.startsWith("JSESSIONID")).singleElement().asString()
+                .contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=7776000");
+        assertThat(send("GET", "/api/me").body()).isEqualTo("12");
+
+        cookies.put("JSESSIONID", firstSession);
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 로그아웃하면 세션이 끝나고, 받은 새 토큰으로 바로 다시 로그인할 수 있다")
+    void 로그아웃하면_끝난다() throws Exception {
+        send("GET", "/api/me");
+        login("LEARNER");
+        String session = cookies.get("JSESSIONID");
+
+        assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(200);
+
+        cookies.put("JSESSIONID", session);
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
+        assertThat(login("LEARNER").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("[D-098] 계속 써도 학습자는 90일, 관리자는 12시간이 되면 401이다")
+    void 최장_시간이_지나면_끝난다() throws Exception {
+        assertExpiresAt("LEARNER", Duration.ofDays(90));
+        assertExpiresAt("CONTENT_ADMIN", Duration.ofHours(12));
+        assertExpiresAt("OPS_ADMIN", Duration.ofHours(12));
+    }
+
+    private void assertExpiresAt(String role, Duration max) throws Exception {
+        Mockito.when(clock.instant()).thenReturn(NOW);
+        cookies.clear();
+        send("GET", "/api/me");
+        login(role);
+        Mockito.when(clock.instant()).thenReturn(NOW.plus(max).minusMillis(1));
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(200);
+        Mockito.when(clock.instant()).thenReturn(NOW.plus(max));
+        assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("[D-098] 쓰지 않으면 학습자는 14일, 관리자는 2시간 뒤에 끝나게 정한다")
+    void 쓰지_않는_시간을_정한다() throws Exception {
+        send("GET", "/api/me");
+        assertThat(login("LEARNER").body()).isEqualTo("1209600");
+        assertThat(login("CONTENT_ADMIN").body()).isEqualTo("7200");
+        assertThat(login("OPS_ADMIN").body()).isEqualTo("7200");
+    }
+
+    @Test
+    @DisplayName("[API 1-1] 로그인하지 않은 요청은 세션을 만들지 않는다")
+    void 로그인_전에는_세션이_없다() throws Exception {
+        send("GET", "/api/me");
+        assertThat(cookies).containsOnlyKeys("XSRF-TOKEN");
+    }
+
+    @Test
+    @DisplayName("[#167] 사용자가 지어낸 IP는 쓰지 않고 CloudFront와 ALB가 뒤에 붙인 값을 쓴다")
+    void 지어낸_IP를_믿지_않는다() throws Exception {
+        send("GET", "/api/me");
+        login("LEARNER");
+        // 지어낸 값, CloudFront가 붙인 사용자 주소, ALB가 붙인 CloudFront의 VPC 안 주소
+        assertThat(send("GET", "/api/me/plan", "X-Forwarded-For", "198.51.100.1, 203.0.113.9, 10.0.0.5").body()).isEqualTo("203.0.113.9");
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 로그인해도 앱 포트에 Actuator가 없다")
+    void 로그인해도_Actuator가_없다() throws Exception {
+        send("GET", "/api/me");
+        login("OPS_ADMIN");
+        assertThat(List.of(send("GET", "/actuator/health").statusCode(), send("GET", "/actuator/prometheus").statusCode())).containsOnly(404);
+    }
+
+    @Test
+    @DisplayName("[API 1-6] MVC에 닿기 전에 거절된 요청도 같은 모양이고 요청 번호가 있다")
+    void 필터의_오류도_같은_모양이다() throws Exception {
+        HttpResponse<String> rejected = send("GET", "/api//me");
+        assertThat(rejected.statusCode()).isEqualTo(400);
+        assertThat(rejected.body()).isEqualTo("{\"code\":\"INVALID_INPUT\",\"message\":\"입력한 내용을 확인해 주세요.\",\"fields\":[]}");
+        assertThat(rejected.headers().allValues("X-Request-Id")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("[D-083] 운영이 아니면 API 명세와 화면이 열린다")
+    void 개발에서는_명세가_열린다() throws Exception {
+        assertThat(send("GET", "/v3/api-docs").statusCode()).isEqualTo(200);
+        assertThat(send("GET", "/swagger-ui/index.html").statusCode()).isEqualTo(200);
+    }
+
+    private HttpResponse<String> login(String role) throws Exception {
+        return send("POST", "/api/auth/login?role=" + role);
+    }
+
+    /** 쿠키를 브라우저처럼 보관하고, 쓰기에는 토큰을 헤더에 넣는다. HttpClient의 쿠키 상자는 http에서 Secure 쿠키를 보내지 않는다 */
+    private HttpResponse<String> send(String method, String path, String... headers) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .method(method, HttpRequest.BodyPublishers.noBody());
+        if (headers.length > 0) {
+            request.headers(headers);
+        }
+        if (!cookies.isEmpty()) {
+            request.header("Cookie", String.join("; ", cookies.entrySet().stream().map(c -> c.getKey() + "=" + c.getValue()).toList()));
+        }
+        if (!method.equals("GET")) {
+            request.header("X-XSRF-TOKEN", cookies.get("XSRF-TOKEN"));
+        }
+        HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        response.headers().allValues("Set-Cookie").forEach(c -> {
+            String[] pair = c.split(";")[0].split("=", 2);
+            cookies.put(pair[0], pair[1]);
+        });
+        return response;
+    }
+
+    @RestController
+    static class Api {
+
+        private final LoginSession loginSession;
+
+        Api(LoginSession loginSession) {
+            this.loginSession = loginSession;
+        }
+
+        @PostMapping("/api/auth/login")
+        int login(@RequestParam Role role, HttpServletRequest request, HttpServletResponse response) {
+            loginSession.start(12, role, request, response);
+            return request.getSession().getMaxInactiveInterval();
+        }
+
+        @PostMapping("/api/auth/logout")
+        void logout(HttpServletRequest request, HttpServletResponse response) {
+            loginSession.end(request, response);
+        }
+
+        @GetMapping("/api/me")
+        String me(@AuthenticationPrincipal Long accountId) {
+            return accountId.toString();
+        }
+
+        @GetMapping("/api/me/plan")
+        String ip(HttpServletRequest request) {
+            return request.getRemoteAddr();
+        }
+    }
+}

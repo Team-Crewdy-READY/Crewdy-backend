@@ -32,8 +32,9 @@ class ApplicationDbTest {
         assertThat(get(port, "/readyz").statusCode()).isEqualTo(200);
         assertThat(get(port, "/readyz").body()).isEqualTo("{\"status\":\"UP\"}");
         assertThat(get(port, "/livez").body()).isEqualTo("{\"status\":\"UP\"}");
-        assertThat(get(port, "/actuator/health").statusCode()).isEqualTo(404);
-        assertThat(get(port, "/actuator/prometheus").statusCode()).isEqualTo(404);
+        // 로그인하지 않고 부른 없는 주소는 401이다 (API명세서 1-8). 로그인하면 404인 것은 LoginSessionDbTest에 있다
+        assertThat(get(port, "/actuator/health").statusCode()).isEqualTo(401);
+        assertThat(get(port, "/actuator/prometheus").statusCode()).isEqualTo(401);
     }
 
     @Test
@@ -41,7 +42,7 @@ class ApplicationDbTest {
     void 관리_포트는_상태와_메트릭만_연다() throws Exception {
         assertThat(get(managementPort, "/actuator/health").statusCode()).isEqualTo(200);
         assertThat(get(managementPort, "/actuator/prometheus").body()).contains("hikaricp_connections");
-        assertThat(get(managementPort, "/actuator/env").statusCode()).isEqualTo(404);
+        assertThat(get(managementPort, "/actuator/env").statusCode()).isEqualTo(401);
     }
 
     private static HttpResponse<String> get(int port, String path) throws IOException, InterruptedException {

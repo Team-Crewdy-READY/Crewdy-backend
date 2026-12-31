@@ -1,0 +1,111 @@
+package com.ready.toeic.global.error;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.validation.BindException;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import tools.jackson.core.JacksonException;
+
+/** 모든 오류를 여기서 응답한다. 보안 필터의 401과 403도 이리로 보낸다 (SecurityConfig). */
+@RestControllerAdvice
+class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final String UNREADABLE = "값의 형식이 맞지 않아요.";
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(BaseException e) {
+        return respond(e.errorCode(), e.errorCode().status(), HttpHeaders.EMPTY, e.fields());
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(TooManyAttemptsException e) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfterSeconds()));
+        return respond(e.errorCode(), e.errorCode().status(), headers, e.fields());
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(BindException e) {
+        return invalid(e.getFieldErrors().stream()
+                .map(f -> new ErrorBody.Field(f.getField(), f.isBindingFailure() ? UNREADABLE : f.getDefaultMessage())).toList());
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(HandlerMethodValidationException e) {
+        return invalid(e.getParameterValidationResults().stream()
+                .flatMap(r -> r.getResolvableErrors().stream()
+                        .map(m -> new ErrorBody.Field(r.getMethodParameter().getParameterName(), m.getDefaultMessage()))).toList());
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MethodArgumentTypeMismatchException e) {
+        return invalid(List.of(new ErrorBody.Field(e.getName(), UNREADABLE)));
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MissingServletRequestParameterException e) {
+        return invalid(List.of(new ErrorBody.Field(e.getParameterName(), "꼭 필요한 값이에요.")));
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(HttpMessageNotReadableException e) {
+        if (e.getCause() instanceof JacksonException json && !json.getPath().isEmpty()) {
+            String name = json.getPath().stream()
+                    .map(r -> r.getPropertyName() == null ? "[" + r.getIndex() + "]" : r.getPropertyName())
+                    .collect(Collectors.joining(".")).replace(".[", "[");
+            return invalid(List.of(new ErrorBody.Field(name, UNREADABLE)));
+        }
+        return invalid(List.of());
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(AuthenticationException e) {
+        return respond(CommonErrorCode.UNAUTHENTICATED);
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(AccessDeniedException e) {
+        return respond(e instanceof CsrfException ? CommonErrorCode.CSRF_INVALID : CommonErrorCode.FORBIDDEN);
+    }
+
+    /** 나머지. Spring이 4xx로 정한 것은 그 상태를 쓰고, 아니면 우리 오류다 */
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(Exception e) {
+        if (e instanceof ErrorResponse spring && spring.getStatusCode().is4xxClientError()) {
+            CommonErrorCode code = CommonErrorCode.of(spring.getStatusCode().value());
+            HttpStatusCode status = code == CommonErrorCode.UNSUPPORTED_REQUEST ? spring.getStatusCode() : code.status();
+            return respond(code, status, spring.getHeaders(), List.of());
+        }
+        log.error("처리하지 못한 오류", e);
+        return respond(CommonErrorCode.INTERNAL_ERROR);
+    }
+
+    private static ResponseEntity<ErrorBody> invalid(List<ErrorBody.Field> fields) {
+        return respond(CommonErrorCode.INVALID_INPUT, CommonErrorCode.INVALID_INPUT.status(), HttpHeaders.EMPTY, fields);
+    }
+
+    static ResponseEntity<ErrorBody> respond(CommonErrorCode code) {
+        return respond(code, code.status(), HttpHeaders.EMPTY, List.of());
+    }
+
+    /** 형식을 정해 둔다. 정하지 않으면 Accept가 JSON이 아닐 때 본문이 비어 나간다 */
+    private static ResponseEntity<ErrorBody> respond(ErrorCode code, HttpStatusCode status, HttpHeaders headers, List<ErrorBody.Field> fields) {
+        return ResponseEntity.status(status).headers(headers).contentType(MediaType.APPLICATION_JSON).body(ErrorBody.of(code, fields));
+    }
+}

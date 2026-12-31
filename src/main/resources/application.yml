@@ -16,9 +16,31 @@ spring:
   sql:
     init:
       mode: never
+  web:
+    locale: ko   # 검증 문구를 브라우저의 언어와 상관없이 우리말로 준다
+    locale-resolver: fixed
+    resources:
+      add-mappings: false   # 화면 파일은 S3에 있다. 켜 두면 운영에서도 Swagger 화면 파일이 나간다
 
 server:
   port: 8080
+  forward-headers-strategy: native   # ALB와 CloudFront가 뒤에 붙인 주소만 믿는다. 앞에 지어낸 주소는 쓰지 않는다
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        secure: true
+        same-site: lax
+        max-age: 90d   # 브라우저를 닫아도 로그인이 이어진다. 끝나는 때는 서버가 정한다 (D-098)
+
+springdoc:
+  swagger-ui:
+    csrf:
+      enabled: true   # 화면에서 보낼 때 X-XSRF-TOKEN을 붙인다
+
+logging:
+  pattern:
+    correlation: "[%X{requestId:-} %X{accountId:-}] "
 
 # 관리 포트는 바깥에 열지 않는다 (개발규칙 5장)
 management:
