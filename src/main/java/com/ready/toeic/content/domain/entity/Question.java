@@ -116,4 +116,32 @@ public class Question {
     public List<QuestionChoice> getChoices() {
         return choices;
     }
+
+    public String getQuestionNo() {
+        return questionNo;
+    }
+
+    public int getDifficulty() {
+        return difficulty;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public PermissionStatus getPermissionStatus() {
+        return permissionStatus;
+    }
+
+    public ContentStatus getStatus() {
+        return status;
+    }
+
+    public int getVersion() {
+        return version;
+    }
+
+    public Long getReplacedById() {
+        return replacedById;
+    }
 }

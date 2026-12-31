@@ -93,7 +93,7 @@ final class CsvRows {
     }
 
     /** 줄 바꿈 없는 공백이나 폭 없는 글자만 있어도 빈 칸이다 */
-    private static boolean isBlank(String value) {
+    static boolean isBlank(String value) {
         return value.matches("[\\s\\p{Z}\\p{Cc}\\p{Cf}]*");
     }
 
