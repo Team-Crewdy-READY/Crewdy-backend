@@ -1,10 +1,10 @@
 package com.ready.toeic;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,6 +13,8 @@ import com.ready.toeic.content.application.service.ImportResult;
 import com.ready.toeic.content.application.service.ImportService;
 import com.ready.toeic.content.application.usecase.GradingKey;
 import com.ready.toeic.content.application.usecase.QuestionUseCase;
+import com.ready.toeic.global.error.BaseException;
+import com.ready.toeic.global.error.ErrorBody;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -25,6 +27,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +51,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 /** 문제는 모두 지어낸 것이다 (D-010). */
 @Import(TestcontainersConfiguration.class)
@@ -131,6 +135,7 @@ class QuestionImportDbTest {
             reason_a,          가짜,      정답 보기의 이유는 비워 주세요.
             reason_b,          '',        꼭 필요한 값이에요.
             provider,          '',        꼭 필요한 값이에요.
+            provider,          '\u00A0\u200B', 꼭 필요한 값이에요.
             permission_status, 확인 전,   사용 허락을 받은 자료만 등록할 수 있어요.
             permission_status, 중지,      사용 허락을 받은 자료만 등록할 수 있어요.
             permission_status, ALLOWED,   '허락 상태는 확인 전, 허용, 중지 가운데 하나여야 해요.'
@@ -164,6 +169,53 @@ class QuestionImportDbTest {
         filesBefore++;
         assertRejected(HEADER + line("code", code + "-2") + line("code", code.toLowerCase(), "sentence", "다른 가짜 문장"),
                 "[{\"row\":3,\"name\":\"code\",\"message\":\"이미 등록한 문제 번호예요.\"}]");
+    }
+
+    @Test
+    @DisplayName("[docs#172] 보이지 않는 글자만 다른 번호도 같은 번호로 보고 500이 아니라 틀린 줄로 알린다")
+    void 보이지_않는_글자() throws Exception {
+        assertRejected(HEADER + line() + line("code", code + "\u200B"),
+                "[{\"row\":3,\"name\":\"code\",\"message\":\"파일 안에 같은 문제 번호가 있어요.\"}]");
+        upload(HEADER + line()).andExpect(status().isOk());
+        questionsBefore++;
+        filesBefore++;
+        assertRejected(HEADER + line("code", "\uFE0F" + code + "\u00AD"),
+                "[{\"row\":2,\"name\":\"code\",\"message\":\"이미 등록한 문제 번호예요.\"}]");
+    }
+
+    @Test
+    @DisplayName("[개발규칙 1-6] 다른 파일에 같은 번호가 동시에 오면 하나만 저장되고 나머지는 틀린 줄로 알린다")
+    void 동시에_같은_번호() throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        AtomicInteger rejected = new AtomicInteger();
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            for (Future<?> result : List.of("가짜 문장 1", "가짜 문장 2").stream().map(sentence -> pool.submit(() -> {
+                start.await();
+                try {
+                    imports.importQuestions("fake.csv", (HEADER + line("sentence", sentence)).getBytes(StandardCharsets.UTF_8), 12);
+                } catch (BaseException e) {
+                    assertThat(e.fields()).extracting(ErrorBody.Field::message).containsExactly("이미 등록한 문제 번호예요.");
+                    rejected.incrementAndGet();
+                }
+                return null;
+            })).toList()) {
+                result.get();
+            }
+        }
+        assertThat(rejected).hasValue(1);
+        assertThat(rows.count("question", "TRUE")).isEqualTo(questionsBefore + 1);
+        assertThat(rows.count("import_file", "TRUE")).isEqualTo(filesBefore + 1);
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 파일이 없거나 multipart의 형식이 깨졌으면 500이 아니라 400이다")
+    void 파일이_없음() throws Exception {
+        mvc.perform(multipart("/api/admin/questions/import").with(csrf()).with(contentAdmin())).andExpect(status().isBadRequest())
+                .andExpect(content().json("""
+                        {"code":"INVALID_INPUT","message":"입력한 내용을 확인해 주세요.",
+                         "fields":[{"name":"file","message":"꼭 필요한 값이에요."}]}""", JsonCompareMode.STRICT));
+        mvc.perform(post("/api/admin/questions/import").contentType("multipart/form-data").content("broken").with(csrf()).with(contentAdmin()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"));
     }
 
     @Test
@@ -274,9 +326,15 @@ class QuestionImportDbTest {
     }
 
     private ResultActions upload(MockMultipartFile file, String role) throws Exception {
-        return mvc.perform(multipart("/api/admin/questions/import").file(file).with(csrf())
-                .with(authentication(UsernamePasswordAuthenticationToken.authenticated(12L, null,
-                        AuthorityUtils.createAuthorityList("ROLE_" + role)))));
+        return mvc.perform(multipart("/api/admin/questions/import").file(file).with(csrf()).with(role(role)));
+    }
+
+    private static RequestPostProcessor contentAdmin() {
+        return role("CONTENT_ADMIN");
+    }
+
+    private static RequestPostProcessor role(String role) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(12L, null, AuthorityUtils.createAuthorityList("ROLE_" + role)));
     }
 
     private static MockMultipartFile file(byte[] content) {

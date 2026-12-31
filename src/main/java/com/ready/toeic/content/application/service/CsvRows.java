@@ -39,7 +39,7 @@ final class CsvRows {
             for (CSVRecord line : parser) {
                 if (header == null) {
                     header = header(line, required, optional);
-                } else if (line.stream().anyMatch(value -> !value.isBlank())) {
+                } else if (!line.stream().allMatch(CsvRows::isBlank)) {
                     if (result.rows.size() == MAX_ROWS) {
                         throw InvalidImportException.file("한 파일에 1,000줄까지 올릴 수 있어요. 파일을 나눠 주세요.");
                     }
@@ -87,14 +87,19 @@ final class CsvRows {
             return;
         }
         for (int i = 0; i < header.size(); i++) {
-            row.values.put(header.get(i), line.get(i).strip());
+            row.values.put(header.get(i), isBlank(line.get(i)) ? "" : line.get(i).strip());
         }
+    }
+
+    /** 줄 바꿈 없는 공백이나 폭 없는 글자만 있어도 빈 칸이다 */
+    private static boolean isBlank(String value) {
+        return value.matches("[\\s\\p{Z}\\p{Cc}\\p{Cf}]*");
     }
 
     /** 틀린 줄이 하나라도 있으면 모두 알리고 멈춘다 */
     void throwIfInvalid() {
         if (!errors.isEmpty()) {
-            throw new InvalidImportException(errors.stream().sorted(Comparator.comparing((ErrorBody.Field e) -> e.row().orElseThrow())).toList());
+            throw new InvalidImportException(errors.stream().sorted(Comparator.comparing((ErrorBody.Field e) -> e.row().orElseThrow())).toList(), rows.size());
         }
     }
 

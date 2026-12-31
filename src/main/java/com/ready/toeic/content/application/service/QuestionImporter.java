@@ -136,9 +136,9 @@ class QuestionImporter {
         }
     }
 
-    /** DB의 UNIQUE처럼 대소문자와 전각·반각이 다른 번호를 같은 것으로 본다 */
+    /** DB의 UNIQUE처럼 대소문자와 전각·반각, 보이지 않는 글자만 다른 번호를 같은 것으로 본다 */
     private static String key(String code) {
-        return Normalizer.normalize(code, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        return Normalizer.normalize(code, Normalizer.Form.NFKC).replaceAll("[\\p{Cc}\\p{Cf}\\x{FE00}-\\x{FE0F}]", "").toLowerCase(Locale.ROOT);
     }
 
     private Map<String, Long> typeIds() {

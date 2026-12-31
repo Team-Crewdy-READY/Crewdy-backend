@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import tools.jackson.core.JacksonException;
 
 /** 모든 오류를 여기서 응답한다. 보안 필터의 401과 403도 이리로 보낸다 (SecurityConfig). */
@@ -63,6 +65,17 @@ class GlobalExceptionHandler {
     @ExceptionHandler
     ResponseEntity<ErrorBody> handle(MissingServletRequestParameterException e) {
         return invalid(List.of(new ErrorBody.Field(e.getParameterName(), "꼭 필요한 값이에요.")));
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MissingServletRequestPartException e) {
+        return invalid(List.of(new ErrorBody.Field(e.getRequestPartName(), "꼭 필요한 값이에요.")));
+    }
+
+    /** 올리다가 끊겼거나 형식이 깨진 파일. 너무 큰 파일은 Spring이 정한 413이다 */
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MultipartException e) {
+        return e instanceof ErrorResponse spring ? respond(spring.getStatusCode().value(), spring.getHeaders()) : invalid(List.of());
     }
 
     @ExceptionHandler

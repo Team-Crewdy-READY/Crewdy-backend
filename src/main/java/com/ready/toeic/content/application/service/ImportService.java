@@ -3,7 +3,6 @@ package com.ready.toeic.content.application.service;
 import com.ready.toeic.content.domain.ImportKind;
 import com.ready.toeic.content.domain.entity.ImportFile;
 import com.ready.toeic.content.domain.entity.ImportFileRepository;
-import com.ready.toeic.global.error.ErrorBody;
 import com.ready.toeic.global.logging.LogEvent;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -42,8 +41,8 @@ public class ImportService {
         try {
             return saveOrRetry(fileName, content, hash, accountId);
         } catch (InvalidImportException e) {
-            log.atInfo().addKeyValue("event", LogEvent.IMPORT_REJECTED)
-                    .addKeyValue("invalidRows", e.fields().stream().map(ErrorBody.Field::row).distinct().count()).log("등록 파일을 거절함");
+            log.atInfo().addKeyValue("event", LogEvent.IMPORT_REJECTED).addKeyValue("rows", e.rowCount())
+                    .addKeyValue("invalidRows", e.fields().stream().flatMap(f -> f.row().stream()).distinct().count()).log("등록 파일을 거절함");
             throw e;
         }
     }
