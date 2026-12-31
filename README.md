@@ -24,11 +24,11 @@ docker compose up -d --wait
 
 구조와 순서는 docs 레포의 시스템설계 4-1·4-2에 있다. **키와 비밀번호는 코드에 적지 않는다.** GitHub 환경의 Secrets와 AWS Secrets Manager에만 둔다.
 
-처음 한 번 준비한다. **환경을 먼저 만들고 이 워크플로를 쓴다.**
+처음 한 번 준비한다. **환경과 제한을 먼저 저장한 뒤에 이 워크플로를 `develop`에 머지한다.** 없는 환경으로 실행하면 승인 규칙이 없는 환경이 저절로 생긴다.
 
 | 어디 | 무엇 |
 | --- | --- |
-| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME` |
+| GitHub 환경 `demo`, `production` | `production`에는 승인자와 `main` 제한을, `demo`에는 `develop`과 `main` 제한을 건다. 둘 다 Secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SERVICE_NAME` |
 | GitHub 레포 변수 | `AWS_REGION`. 준비가 끝나면 `DEPLOY_ENABLED`를 `true`로 |
 | ECR 저장소 | `<SERVICE_NAME>-backend` |
 | EC2 이름 | `<SERVICE_NAME>-demo-backend`, `<SERVICE_NAME>-production-backend`. 사용자 데이터에 `deploy/ec2-user-data.sh` |

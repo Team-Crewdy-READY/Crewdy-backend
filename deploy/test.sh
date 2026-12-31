@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 id="deploytest$$"
 export CONTAINER="$id" NETWORK="$id" HTTP_PORT=${TEST_HTTP_PORT:-18080} MANAGEMENT_PORT=${TEST_MANAGEMENT_PORT:-18081}
-export READY_TRIES=3 LOCK_FILE="$tmp/lock" AWS_REGION=test SPRING_PROFILE=demo SECRET_NAME=test FAKE="$tmp"
+export READY_SECONDS=6 LOCK_FILE="$tmp/lock" AWS_REGION=test SPRING_PROFILE=demo SECRET_NAME=test FAKE="$tmp"
 cleanup() {
   docker rm -f "$id" "$id-previous" >/dev/null 2>&1
   docker network rm "$id" >/dev/null 2>&1
@@ -31,11 +31,15 @@ cat >"$tmp/bin/aws" <<'SH'
 echo "$*" >>"$FAKE/aws.log"
 case "$1 $2" in
   "ecr get-login-password") echo x ;;
-  "ecr describe-images") [ ! -e "$FAKE/no-image" ] ;;
+  "ecr describe-images")
+    [ ! -e "$FAKE/no-image" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; } ;;
   "secretsmanager get-secret-value") cat "$FAKE/secret" ;;
   "ec2 describe-instances") cat "$FAKE/instances" ;;
   "ssm send-command") echo cmd-1 ;;
-  "ssm get-command-invocation") case "$*" in *StandardOutput*) echo out ;; *) cat "$FAKE/status" ;; esac ;;
+  "ssm get-command-invocation") case "$*" in *StandardOutput*) echo out ;; *)
+    # 실제 SSM처럼 보낸 직후의 첫 조회는 실패할 수 있다
+    if [ -e "$FAKE/not-yet" ]; then rm "$FAKE/not-yet"; exit 255; fi
+    cat "$FAKE/status" ;; esac ;;
   *) exit 9 ;;
 esac
 SH
@@ -52,8 +56,12 @@ image() {
 # 배포가 성공하면 옛 이미지를 지우므로 쓰기 직전에 만든다
 run() {
   case "$1" in bad) image bad 500 ;; none) ;; *) image "$1" 200 ;; esac
-  IMAGE="$id/app:$1" bash "$here/run-container.sh" >"$tmp/out" 2>"$tmp/err"
+  IMAGE="$id/app:$1" bash <"$here/run-container.sh" >"$tmp/out" 2>"$tmp/err"
+  local rc=$?
+  cat "$tmp/out" "$tmp/err" >>"$tmp/all"
+  return $rc
 }
+started() { "$real_docker" inspect -f "{{.State.StartedAt}}" "$id"; }
 now() { "$real_docker" inspect -f '{{.Config.Image}} {{.State.Running}}' "$id" 2>/dev/null; }
 secret() { printf 'SPRING_DATASOURCE_URL=jdbc:test\nSPRING_PROFILES_ACTIVE=wrong\nTOKEN=top-secret\n' >"$tmp/secret"; }
 
@@ -64,30 +72,54 @@ ok "처음 배포가 실패하면 실패로 끝나고 컨테이너가 남지 않
 run v1; rc=$?
 ok "처음 배포" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v1 true" ]'
 ok "프로필은 비밀값에 적힌 것보다 배포에서 정한 것이 우선이다" '"$real_docker" exec "$id" printenv SPRING_PROFILES_ACTIVE | grep -qx demo'
+ok "메모리와 로그 크기에 상한이 있다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.LogConfig.Config}}" "$id" | grep -q "^1258291200 .*max-size:10m"'
 : >"$tmp/docker.log"; run v2; rc=$?
 ok "새 버전으로 바뀌고 이전 것은 남지 않는다" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v2 true" ] && ! "$real_docker" container inspect "$id-previous" >/dev/null 2>&1'
 ok "이전 앱을 30초까지 기다려 끈다" 'grep -qx "stop -t 30 $id" "$tmp/docker.log"'
 run bad; rc=$?
 ok "새 버전이 500이면 실패로 끝나고 이전 버전이 다시 돈다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ] && grep -q "되돌렸습니다" "$tmp/out"'
+ok "앱 로그는 표준 오류에만 나온다" 'grep -q "GET /readyz" "$tmp/err" && ! grep -q "GET /readyz" "$tmp/out"'
+# 지난 배포가 확인하는 중에 끊긴 상태: 켜지지 않는 새 것과 정상인 이전 것이 함께 있다
+image bad 500
+"$real_docker" stop -t 1 "$id" >/dev/null; "$real_docker" rename "$id" "$id-previous"
+"$real_docker" run -d --name "$id" --network "$id" -p "$HTTP_PORT:8080" "$id/app:bad" >/dev/null
+run bad; rc=$?
+ok "끊긴 배포 뒤에 또 실패해도 정상이던 버전으로 돌아간다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ]'
+"$real_docker" stop -t 1 "$id" >/dev/null; "$real_docker" rename "$id" "$id-previous"
+run v3; rc=$?
+ok "이전 컨테이너만 남아 있어도 배포된다" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v3 true" ]'
+"$real_docker" exec "$id" sed -i "s/200/500/" /etc/nginx/conf.d/default.conf
+run bad; rc=$?
+ok "이전 버전도 켜지지 않으면 바로 확인하라고 알린다" '[ $rc -ne 0 ] && grep -q "이전 버전도 켜지지 않습니다" "$tmp/out"'
+run v2; before=$(started)
 echo '{"a":1}' >"$tmp/secret"; run v1; rc=$?
-ok "비밀값의 형식이 다르면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ]'
+ok "비밀값의 형식이 다르면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
 secret; run none; rc=$?
-ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(now)" = "$id/app:v2 true" ]'
+ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
 ( flock 8; IMAGE="$id/app:v1" bash "$here/run-container.sh" >"$tmp/out" 2>&1 ) 8>"$tmp/lock"; rc=$?
-ok "배포가 겹치면 뒤의 것이 멈춘다" '[ $rc -ne 0 ] && grep -q "진행 중" "$tmp/out" && [ "$(now)" = "$id/app:v2 true" ]'
-ok "비밀값이 출력에 없다" '! grep -rq top-secret "$tmp/out" "$tmp/err"'
+ok "배포가 겹치면 뒤의 것이 멈춘다" '[ $rc -ne 0 ] && grep -q "진행 중" "$tmp/out" && [ "$(started)" = "$before" ]'
+ok "비밀값이 출력에 없다" 'grep -q "되돌렸습니다" "$tmp/all" && ! grep -q top-secret "$tmp/all"'
 
 echo "# deploy.sh"
 export SERVICE_NAME=team-x REGISTRY=reg POLL_SECONDS=0
 COMMIT=$(printf 'a%.0s' {1..40}); export COMMIT
-printf '#!/bin/sh\ncat "$FAKE/time"\n' >"$tmp/bin/date"; chmod +x "$tmp/bin/date"
+printf '#!/bin/sh\n[ "$TZ $1" = "Asia/Seoul +%%H%%M" ] || exit 9\ncat "$FAKE/time"\n' >"$tmp/bin/date"; chmod +x "$tmp/bin/date"
 echo 1200 >"$tmp/time"; echo i-1 >"$tmp/instances"; echo Success >"$tmp/status"
 dep() { : >"$tmp/aws.log"; DEPLOY_ENV=$1 URGENT=${2:-false} bash "$here/deploy.sh" >"$tmp/out" 2>&1; }
 sent() { grep -q "ssm send-command" "$tmp/aws.log"; }
-dep production; rc=$?
-ok "운영 배포를 보낸다" '[ $rc -eq 0 ] && sent && grep -q "Values=team-x-production-backend" "$tmp/aws.log"'
-body=$(grep -o 'echo [A-Za-z0-9+/=]* |' "$tmp/aws.log" | cut -d' ' -f2 | base64 -d)
-ok "서버에 줄 값이 맞고 스크립트의 문법이 맞다" 'grep -qx "SPRING_PROFILE=prod" <<<"$body" && grep -qx "SECRET_NAME=team-x/production/backend" <<<"$body" && bash -n <<<"$body"'
+body() { grep -o 'echo [A-Za-z0-9+/=]* |' "$tmp/aws.log" | cut -d' ' -f2 | base64 -d; }
+has() { grep -qx -- "$1" <<<"$body"; }
+touch "$tmp/not-yet"; dep production; rc=$?; body=$(body)
+ok "운영 배포를 보낸다. 보낸 직후의 조회가 실패해도 기다린다" '[ $rc -eq 0 ] && sent && [ ! -e "$tmp/not-yet" ]'
+ok "이름이 정확히 같고 켜져 있는 서버만 찾는다" 'grep -q "Name=tag:Name,Values=team-x-production-backend Name=instance-state-name,Values=running" "$tmp/aws.log"'
+ok "그 커밋의 이미지를 확인한다" 'grep -q -- "--repository-name team-x-backend --image-ids imageTag=$COMMIT" "$tmp/aws.log"'
+ok "서버가 받지 못한 명령은 1분 뒤 취소된다" 'grep -q -- "--timeout-seconds 60" "$tmp/aws.log"'
+ok "서버의 오류 출력은 가져오지 않는다" '! grep -q StandardErrorContent "$tmp/aws.log"'
+ok "운영 서버에 줄 값이 맞고 스크립트의 문법이 맞다" 'has "IMAGE=reg/team-x-backend:$COMMIT" && has SPRING_PROFILE=prod && has SECRET_NAME=team-x/production/backend && has AWS_REGION=test && bash -n <<<"$body"'
+dep demo; body=$(body)
+ok "시연은 시연의 프로필과 비밀값을 쓴다" 'has SPRING_PROFILE=demo && has SECRET_NAME=team-x/demo/backend && grep -q "Values=team-x-demo-backend " "$tmp/aws.log"'
+echo InProgress >"$tmp/status"; dep demo; rc=$?
+ok "끝나지 않으면 실패로 끝난다" '[ $rc -ne 0 ] && grep -q InProgress "$tmp/out"'
 echo Failed >"$tmp/status"; dep demo; rc=$?
 ok "서버에서 실패하면 실패로 끝난다" '[ $rc -ne 0 ] && sent'
 echo Success >"$tmp/status"; : >"$tmp/instances"; dep demo; rc=$?
@@ -96,11 +128,14 @@ echo "i-1 i-2" >"$tmp/instances"; dep demo; rc=$?
 ok "같은 이름의 서버가 2대면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
 echo i-1 >"$tmp/instances"; touch "$tmp/no-image"; dep demo; rc=$?; rm "$tmp/no-image"
 ok "이미지가 없으면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
+ok "AWS 오류는 코드만 보이고 사용자 이름은 보이지 않는다" 'grep -q "(AccessDeniedException)" "$tmp/out" && ! grep -q secret-user "$tmp/out"'
 for t in 2344:0 2345:1 0000:1 0010:1 0011:0; do
   echo "${t%:*}" >"$tmp/time"; dep production; rc=$?
-  ok "운영 ${t%:*} → $([ "${t#*:}" = 0 ] && echo 배포 || echo 막음)" '[ $((rc != 0)) -eq '"${t#*:}"' ]'
+  ok "운영 ${t%:*} → $([ "${t#*:}" = 0 ] && echo 배포 || echo 막음)" "$([ "${t#*:}" = 0 ] && echo '[ $rc -eq 0 ] && sent' || echo '[ $rc -ne 0 ] && ! sent && grep -q "23:45~00:10" "$tmp/out"')"
 done
-echo 2350 >"$tmp/time"; dep production true; rc=$?
+echo 2350 >"$tmp/time"; dep demo; rc=$?
+ok "시연은 그 시간에도 배포한다" '[ $rc -eq 0 ] && sent'
+dep production true; rc=$?
 ok "급하면 그 시간에도 배포한다" '[ $rc -eq 0 ] && sent'
 
 echo "# check-commit.sh"
@@ -109,10 +144,12 @@ c() { git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m 
 m=$(c main); git update-ref refs/remotes/origin/main "$m"
 d=$(c develop); git update-ref refs/remotes/origin/develop "$d"
 x=$(c other)
+git checkout -q "$m"; r=$(c release); git update-ref refs/remotes/origin/main "$r"; git checkout -q "$x"
 cc() { bash "$here/check-commit.sh" "$@" 2>/dev/null; }
 ok "운영: main의 커밋은 된다 (짧은 번호도)" '[ "$(cc production "${m:0:7}")" = "$m" ]'
 ok "운영: develop에만 있는 커밋은 막는다" '! cc production "$d"'
 ok "시연: develop의 커밋은 된다" '[ "$(cc demo "$d")" = "$d" ]'
+ok "시연: main에만 있는 커밋도 된다" '[ "$(cc demo "$r")" = "$r" ]'
 ok "시연: 머지하지 않은 커밋은 막는다" '! cc demo "$x"'
 ok "커밋을 비우면 지금 커밋을 본다" '! cc demo "" && git checkout -q "$d" && [ "$(cc demo "")" = "$d" ]'
 ok "커밋 칸에 명령을 넣으면 막는다" '! cc demo "\$(id)" && ! cc demo "--all"'

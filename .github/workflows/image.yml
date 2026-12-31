@@ -34,6 +34,10 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
+      - name: 배포 키의 사용자 이름을 로그에서 가리기
+        run: |
+          arn=$(aws sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "::error::AWS 키를 확인하세요."; exit 1; }
+          echo "::add-mask::${arn##*/}"
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
       - name: 이미지를 만들어 올리기 (이미 있으면 건너뜀)
@@ -46,4 +50,5 @@ jobs:
             echo "이미 있는 이미지"; exit 0
           fi
           docker build -t "$REGISTRY/$REPOSITORY:$COMMIT" .
-          docker push --quiet "$REGISTRY/$REPOSITORY:$COMMIT"
+          docker push --quiet "$REGISTRY/$REPOSITORY:$COMMIT" >/dev/null 2>&1 ||
+            { echo "::error::이미지를 올리지 못했습니다. ECR 저장소와 배포 키의 권한을 확인하세요."; exit 1; }

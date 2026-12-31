@@ -10,15 +10,17 @@ NETWORK=${NETWORK:-toeic}          # 시연 서버의 MySQL도 이 네트워크�
 HTTP_PORT=${HTTP_PORT:-8080}
 MANAGEMENT_PORT=${MANAGEMENT_PORT:-8081}   # 보안 그룹에서 모니터링 서버만 받는다
 MEMORY=${MEMORY:-1200m}
-READY_TRIES=${READY_TRIES:-60}     # 2초마다. 기본 2분
+READY_SECONDS=${READY_SECONDS:-120}   # 새 버전이 켜지기를 기다리는 시간
 
 exists() { docker container inspect "$1" >/dev/null 2>&1; }
 
+# -f: 200번대가 아니면 실패로 본다
+ready() { curl -fsS -m 3 -o /dev/null "http://localhost:$HTTP_PORT/readyz" 2>/dev/null; }
+
 wait_ready() {
-  local i
-  for ((i = 0; i < READY_TRIES; i++)); do
-    # -f: 200번대가 아니면 실패로 본다
-    if curl -fsS -m 3 -o /dev/null "http://localhost:$HTTP_PORT/readyz" 2>/dev/null; then return 0; fi
+  local end=$((SECONDS + READY_SECONDS))
+  while ((SECONDS < end)); do
+    if ready; then return 0; fi
     sleep 2
   done
   return 1
@@ -47,10 +49,11 @@ docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NET
 
 # 2. 이전 컨테이너는 지우지 않고 이름만 바꿔 둔다
 if exists "$CONTAINER"; then
-  if exists "$PREVIOUS"; then docker rm -f "$PREVIOUS" >/dev/null; fi
+  # 둘 다 있으면 지난 배포가 중간에 끊긴 것이다. 지금 것이 멀쩡할 때만 지금 것을 되돌릴 대상으로 삼는다
+  if exists "$PREVIOUS" && ready; then docker rm -f "$PREVIOUS" >/dev/null; fi
   # 처리하던 제출과 AI 분석이 끝나도록 30초까지 기다린다
   docker stop -t 30 "$CONTAINER" >/dev/null
-  docker rename "$CONTAINER" "$PREVIOUS"
+  if exists "$PREVIOUS"; then docker rm "$CONTAINER" >/dev/null; else docker rename "$CONTAINER" "$PREVIOUS"; fi
 fi
 
 # 3. 새 컨테이너를 켜고 확인한다. 프로필은 비밀값보다 여기서 준 것이 우선이다
@@ -78,8 +81,7 @@ if ! exists "$PREVIOUS"; then
   exit 1
 fi
 docker rename "$PREVIOUS" "$CONTAINER"
-docker start "$CONTAINER" >/dev/null
-if wait_ready; then
+if docker start "$CONTAINER" >/dev/null && wait_ready; then
   echo "이전 버전으로 되돌렸습니다."
 else
   echo "이전 버전도 켜지지 않습니다. 서버를 바로 확인하세요."
