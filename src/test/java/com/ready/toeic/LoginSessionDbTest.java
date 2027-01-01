@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,12 +19,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -392,6 +395,22 @@ class LoginSessionDbTest {
         assertThat(serverErrors()).isEqualTo(before);
     }
 
+    @Test
+    @DisplayName("[아키텍처 5장] 받다가 끊은 응답은 고칠 사람이 없어 로그를 남기지 않는다")
+    void 받다가_끊은_응답은_로그에_없다(CapturedOutput output) throws Exception {
+        device();
+        int start = output.length();   // 앱이 켜질 때의 WARN은 세지 않는다
+        try (Socket socket = new Socket("localhost", port)) {
+            socket.setSoLinger(true, 0);   // 닫을 때 바로 끊는다
+            socket.getOutputStream().write(("GET /api/me/analysis HTTP/1.1\r\nHost: localhost\r\nCookie: " + cookieHeader() + "\r\n\r\n").getBytes());
+            socket.getInputStream().read();
+        }
+        // 서버가 쓰다가 실패한 것을 확인하고 나서 본다
+        Awaitility.await().until(() -> metrics.find("http.server.requests").tags("uri", "/api/me/analysis", "exception", "IOException").timer() != null);
+
+        assertThat(output.toString().substring(start)).doesNotContain("ERROR", "WARN");
+    }
+
     /** 5xx 알람이 보는 메트릭 */
     private long serverErrors() {
         return metrics.find("http.server.requests").tag("outcome", "SERVER_ERROR").timers().stream().mapToLong(Timer::count).sum();
@@ -421,7 +440,7 @@ class LoginSessionDbTest {
             request.headers(headers);
         }
         if (!cookies.isEmpty()) {
-            request.header("Cookie", String.join("; ", cookies.entrySet().stream().map(c -> c.getKey() + "=" + c.getValue()).toList()));
+            request.header("Cookie", cookieHeader());
         }
         if (!method.equals("GET") && cookies.containsKey("XSRF-TOKEN")) {
             request.header("X-XSRF-TOKEN", cookies.get("XSRF-TOKEN"));
@@ -432,6 +451,10 @@ class LoginSessionDbTest {
             cookies.put(pair[0], pair[1]);
         });
         return response;
+    }
+
+    private String cookieHeader() {
+        return String.join("; ", cookies.entrySet().stream().map(c -> c.getKey() + "=" + c.getValue()).toList());
     }
 
     /** 같은 DB로 다시 켠 앱. 다른 테스트의 가짜 API와 설정이 섞이지 않게 공통 코드만 찾는다 */
@@ -479,6 +502,12 @@ class LoginSessionDbTest {
         @GetMapping("/api/me")
         String me(@AuthenticationPrincipal Long accountId) {
             return accountId.toString();
+        }
+
+        /** 받지 않으면 다 쓸 수 없는 크기다 (17MB) */
+        @GetMapping("/api/me/analysis")
+        List<String> big() {
+            return Collections.nCopies(400_000, "0123456789012345678901234567890123456789");
         }
 
         @GetMapping("/api/me/plan")
