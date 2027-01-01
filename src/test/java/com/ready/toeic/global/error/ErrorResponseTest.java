@@ -110,7 +110,10 @@ class ErrorResponseTest {
     @DisplayName("[개발규칙 5장] DB 오류의 글에 든 이메일은 로그에 남지 않는다")
     void DB_오류의_글은_로그에_없다(CapturedOutput output) throws Exception {
         expect(get("/api/answers/1062"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
-        assertThat(output).contains("SQLState 23000", "오류 번호 1062", "ErrorResponseTest$Api.answer").doesNotContain("learner@example.com");
+        assertThat(output).contains("ErrorResponseTest$Api.answer").doesNotContain("learner@example.com");
+        // 서버의 로그에는 예외의 글이 없어 이 한 줄에만 남는다
+        assertThat(output.getOut().lines().filter(l -> l.contains("ERROR")).toList()).singleElement().asString()
+                .contains("SQLState 23000", "오류 번호 1062");
     }
 
     @Test
