@@ -22,8 +22,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-session-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("com.github.loki4j:loki-logback-appender:2.1.1")
     implementation("org.flywaydb:flyway-mysql")
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1")
     runtimeOnly("com.mysql:mysql-connector-j")
@@ -45,6 +47,8 @@ tasks.withType<JavaCompile> {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    environment("LOKI_URL", "")   // 개발 PC의 .env에 있어도 테스트의 로그는 보내지 않는다
+    inputs.dir("db/seed")   // SeedDbTest가 읽는다. SQL만 고쳐도 테스트를 다시 돌린다
 }
 
 // 배포 이미지에는 실행용 jar 하나만 넣는다

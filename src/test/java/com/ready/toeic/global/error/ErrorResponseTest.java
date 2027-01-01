@@ -102,7 +102,8 @@ class ErrorResponseTest {
     @DisplayName("[API 1-6] 500은 정해진 문장만 주고, 원인은 요청 번호와 함께 로그에 남는다")
     void 서버_오류는_안쪽을_보이지_않는다(CapturedOutput output) throws Exception {
         String id = expect(get("/api/answers/500"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
-        assertThat(output.getOut().lines().filter(l -> l.contains("ERROR")).toList()).singleElement().asString().contains(id, "12]");
+        assertThat(output.getOut().lines().filter(l -> l.contains("ERROR")).toList()).singleElement().asString()
+                .contains(id, "12]", "java.lang.IllegalStateException").doesNotContain("select secret");
     }
 
     @Test
@@ -126,6 +127,17 @@ class ErrorResponseTest {
         expect(get("/api/answers/409").accept(MediaType.TEXT_HTML), 409, body("ALREADY_ANSWERED", "이미 답을 낸 문제예요."));
         mvc.perform(get("/api/answers/409").accept(MediaType.TEXT_HTML)).andExpect(status().isUnauthorized())
                 .andExpect(content().json(body("UNAUTHENTICATED", "다시 로그인해 주세요."), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    @DisplayName("[아키텍처 5장] 400, 401, 403, 404, 409는 ERROR 로그를 남기지 않는다")
+    void 정상적인_거절은_ERROR가_아니다(CapturedOutput output) throws Exception {
+        mvc.perform(answer("{").with(user("12").roles("LEARNER"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/answers/409")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/study/free").with(user("12").roles("LEARNER"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/nothing").with(user("12").roles("LEARNER"))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/answers/409").with(user("12").roles("LEARNER"))).andExpect(status().isConflict());
+        assertThat(output).doesNotContain("ERROR", "/api/nothing");
     }
 
     private static MockHttpServletRequestBuilder answer(String json) {

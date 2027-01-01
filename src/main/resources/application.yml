@@ -18,6 +18,9 @@ spring:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  session:
+    jdbc:
+      flush-mode: immediate   # 로그인한 세션이 바로 저장돼야 동시에 로그인해도 5개를 넘지 않게 끊는다 (LoginSession)
   sql:
     init:
       mode: never
@@ -45,6 +48,8 @@ springdoc:
 
 logging:
   level:
+    org.apache.tomcat.util.http.parser.Cookie: warn   # 형식이 깨진 쿠키의 값을 INFO 문장에 그대로 적는다
+    org.springframework.web.servlet.PageNotFound: error   # 없는 주소를 부른 정상적인 404가 경고에 섞이지 않게 한다
     org.hibernate.orm.jdbc.error: off   # DB 오류의 글에는 이메일 같은 값이 들어 있다. 오류는 GlobalExceptionHandler가 남긴다
   pattern:
     correlation: "[%X{requestId:-} %X{accountId:-}] "

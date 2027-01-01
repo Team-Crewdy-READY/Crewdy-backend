@@ -21,12 +21,42 @@ docker compose up -d --wait
 
 올리기 전에 `./gradlew build`를 돌린다. 테스트는 실제 MySQL을 Docker로 켜서 한다.
 
+## 로그
+
+`LOKI_URL`을 적으면 로그를 Loki에도 보낸다. [Crewdy-monitoring](https://github.com/Team-Crewdy-READY/Crewdy-monitoring)을 먼저 켜고, Grafana의 Explore에서 응답 헤더 `X-Request-Id`의 값으로 찾는다.
+
+```
+{app="toeic"} | json | requestId="요청 번호"
+```
+
+- 세어서 쓰는 로그는 `LogEvent`와 `addKeyValue`로 남긴다. 함께 남길 값과 넣지 않는 값은 docs의 [아키텍처](https://github.com/Team-Crewdy-READY/Crewdy-docs/blob/develop/docs/01-overview/아키텍처.md) 5장을 따른다.
+- Loki와 서버(`demo`, `prod`)의 콘솔에는 예외의 종류와 위치만 남고 글은 남지 않는다. 글은 개발 PC의 콘솔에서 본다. 라이브러리가 로그의 **문장**에 직접 넣은 값은 걸러지지 않으니, 찾으면 `application.yml`의 `logging.level`에서 끈다.
+- Loki가 꺼져 있으면 그동안의 로그는 버린다. 요청은 그대로 처리한다. 앱을 끄기 직전 1초쯤의 로그도 Loki에 없을 수 있다. 켜지지 않은 까닭은 `docker logs`에서 본다.
+
+## 가짜 데이터
+
+문제, 단어, 학습자 L1~L3의 기록을 넣는다. 내용은 docs의 [가상데이터](https://github.com/Team-Crewdy-READY/Crewdy-docs/blob/develop/docs/03-design/가상데이터.md)와 같다. 앱을 한 번 켜서 표를 만든 뒤에 실행한다.
+
+```
+docker compose up -d --wait
+docker compose exec mysql sh -c "cd /seed && sh seed.sh"
+```
+
+- **실행하면 DB의 모든 기록을 지우고 처음 상태로 되돌린다.** 직접 넣은 기록과 등록한 문제도 지워진다. 초기화할 때도 같은 명령을 쓴다.
+- `example.com`이 아닌 이메일의 계정이 있으면 아무것도 지우지 않고 `only_example_com_accounts` 오류로 멈춘다.
+- 날짜는 가상데이터의 01-13(수)을 가장 최근 수요일로 옮긴다. 날짜에 기대는 테스트는 `Clock`을 고정한다.
+- 비밀번호가 비어 있어 아직 L1~L3으로 로그인할 수 없다. Q101부터는 "가짜 문장 101"처럼 자동으로 채운 문제다.
+- **가상데이터와 다른 점:** Q101부터도 공개 상태라 L1과 L3의 새 세트에 나올 수 있다. 그래서 L1의 첫 세트와 "새 문제가 4개뿐"인 시나리오는 문서대로 나오지 않는다. 맞추는 방법은 docs#180에서 정한다 ❓
+- 배포 이미지에는 들어가지 않는다. **운영 DB에서 실행하지 않는다.**
+
 ## 새 API를 만들 때
 
 - 권한은 `global/security/SecurityConfig`에 있다. docs의 API명세서 1-8 표와 `PermissionTest`에 함께 더한다. 더하지 않으면 로그인해도 403이다.
 - 오류는 기능의 폴더에 `ErrorCode`를 구현한 enum을 두고, `BaseException`을 상속한 예외로 던진다.
 - 로그인한 계정의 번호는 `@AuthenticationPrincipal Long accountId`로 받는다. 요청에 있는 번호는 쓰지 않는다.
 - 로그인과 로그아웃은 `LoginSession`의 `start`와 `end`를 부른다. 역할은 요청마다 `CurrentRole`로 다시 본다. `account`가 구현하기 전에는 로그인이 이어지지 않는다.
+- 세션은 MySQL의 `SPRING_SESSION`에 있어 서버를 다시 켜도 로그인이 이어진다. 계정의 모든 기기를 끊을 때는 `LoginSession.endAll`을 **바꾼 값이 커밋된 뒤에** 부른다. 부른 쪽의 트랜잭션과 따로 저장된다. 탈퇴할 때 언제 지울지는 docs#171에서 정한다.
+- 화면이 저절로 보내는 요청에는 `X-Background: true`가 있다. 이 요청은 로그인이 이어지는 시간을 늘리지 않는다 (docs의 API명세서 1-1).
 
 ## Postman
 
@@ -49,6 +79,21 @@ docker compose up -d --wait
 | Parameter Store | 비밀이 아닌 설정. `/<SERVICE_NAME>/demo/backend/AI_MODEL`처럼 마지막에 환경 변수의 이름을 쓰고 종류는 String으로 한다. 바꾼 뒤 다시 배포해야 적용된다 |
 | EC2의 IAM 역할 | ECR, Secrets Manager, Parameter Store(`ssm:GetParametersByPath`)를 읽는 권한과 SSM 연결. **시연과 운영의 역할을 따로 만들고, 각자 자기 환경의 Secrets Manager와 Parameter Store 경로만 읽게 한다.** 하나로 쓰면 승인 없이 도는 `demo` 배포가 운영 비밀값을 읽을 수 있다 |
 
+**시연 서버의 MySQL**은 서버를 만든 뒤 **앱을 배포하기 전에** 한 번 켠다. 순서가 바뀌면 앱이 DB를 기다리다 2분이 지나 배포가 실패로 끝난다. 운영은 RDS를 쓰므로 실행하지 않는다.
+
+1. Secrets Manager의 `<SERVICE_NAME>/demo/backend`에 세 줄을 넣는다. `SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/toeic_demo`, `SPRING_DATASOURCE_USERNAME`(`root`는 안 된다), `SPRING_DATASOURCE_PASSWORD`(작은따옴표와 역슬래시는 안 된다). DB 이름이 `_demo`로 끝나지 않으면 멈춘다.
+2. Session Manager로 시연 서버에 접속해 실행한다. `<커밋>`은 `develop`에 머지된 커밋 번호다.
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Team-Crewdy-READY/Crewdy-backend/<커밋>/deploy/demo-mysql.sh -o /tmp/demo-mysql.sh
+   sudo bash /tmp/demo-mysql.sh <SERVICE_NAME> <리전>
+   ```
+
+- 여러 번 실행해도 데이터를 지우지 않는다. 데이터는 볼륨 `toeic-mysql`에 있다. 서버를 다시 켜면 MySQL도 함께 켜진다.
+- **비밀번호를 바꿀 때는 DB에서 먼저 바꾼다.** 비밀값만 바꾸면 이미 만든 DB에는 적용되지 않는다. 시연 서버에서 `sudo docker exec -it mysql mysql -u<계정> -p`로 들어가 `ALTER USER USER() IDENTIFIED BY '<새 비밀번호>';`를 실행하고, 비밀값을 바꾼 뒤 앱을 다시 배포한다.
+- 메모리 같은 설정을 바꿀 때는 `sudo docker stop mysql && sudo docker rm mysql`로 컨테이너만 지우고 새 스크립트를 실행한다. 볼륨은 지우지 않는다.
+- **처음 켜는 도중에 끊겨** 계속 로그인하지 못하면 DB가 덜 만들어진 것이다. 이때만 컨테이너를 지운 뒤 `sudo docker volume rm toeic-mysql`로 볼륨도 지우고 다시 실행한다. 볼륨을 지우면 데이터가 모두 없어진다.
+
 - **수업용 공용 계정에는 가짜 데이터만 둔다.** 팀 밖의 사람도 자원을 볼 수 있다. 공용 Gmail의 비밀번호, AI 키, Slack 주소는 넣지 않는다 (docs의 아키텍처 9-6).
 - **배포:** `develop`이나 `main`에 머지하면 이미지가 만들어진다. Actions > deploy > Run workflow에서 환경을 고른다. 운영은 브랜치를 `main`으로 고르고 승인을 받는다.
 - **실패:** 새 버전이 2분 안에 켜지지 않으면 이전 버전으로 되돌리고 실패로 끝난다.
@@ -57,4 +102,4 @@ docker compose up -d --wait
 
 ## 아직 없는 것
 
-로그인 API는 M1 이슈에서 만든다. 세션은 아직 메모리에 있어 서버를 다시 켜면 로그인이 풀린다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**
+로그인 API는 M1 이슈에서 만든다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**

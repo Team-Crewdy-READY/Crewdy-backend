@@ -92,7 +92,9 @@ class GlobalExceptionHandler {
         if (e instanceof ErrorResponse spring && spring.getStatusCode().is4xxClientError()) {
             return respond(spring.getStatusCode().value(), spring.getHeaders());
         }
-        log.error("처리하지 못한 오류", withoutSqlMessage(e));
+        Throwable safe = withoutSqlMessage(e);
+        // 서버의 로그에는 예외의 글이 남지 않아 종류를 따로 적는다 (SafeStackTraceConverter)
+        log.error("처리하지 못한 오류: {}", safe == e ? e.getClass().getName() : safe.getMessage(), safe);
         return respond(CommonErrorCode.INTERNAL_ERROR);
     }
 
