@@ -19,7 +19,7 @@ failed=0
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; failed=1; fi; }
 
 # 가짜 aws와, 로그인·받기만 건너뛰는 docker
-mkdir "$tmp/bin"
+mkdir "$tmp/bin" "$tmp/files"
 real_docker=$(command -v docker)
 cat >"$tmp/bin/docker" <<SH
 #!/usr/bin/env bash
@@ -30,17 +30,17 @@ SH
 cat >"$tmp/bin/aws" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE/aws.log"
+denied() { [ ! -e "$FAKE/$1" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; }; }
 case "$1 $2" in
   "ecr get-login-password") echo x ;;
-  "ecr describe-images")
-    [ ! -e "$FAKE/no-image" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; } ;;
+  "ecr describe-images") denied no-image ;;
   "secretsmanager get-secret-value") [ ! -e "$FAKE/no-secret" ] && cat "$FAKE/secret" ;;
   "ssm get-parameters-by-path") [ ! -e "$FAKE/no-params" ] && cat "$FAKE/params" ;;
-  "ec2 describe-instances") cat "$FAKE/instances" ;;
-  "ssm send-command") echo cmd-1 ;;
+  "ec2 describe-instances") denied no-server; cat "$FAKE/instances" ;;
+  "ssm send-command") denied no-send; echo cmd-1 ;;
   "ssm get-command-invocation") case "$*" in *StandardOutput*) echo out ;; *)
     # 실제 SSM처럼 보낸 직후의 첫 조회는 실패할 수 있다
-    [ ! -e "$FAKE/no-result" ] || { echo "An error occurred (AccessDeniedException): User: arn:aws:iam::1:user/secret-user" >&2; exit 254; }
+    denied no-result
     if [ -e "$FAKE/not-yet" ]; then rm "$FAKE/not-yet"; exit 255; fi
     cat "$FAKE/status" ;; esac ;;
   *) exit 9 ;;
@@ -59,7 +59,7 @@ image() {
 # 배포가 성공하면 옛 이미지를 지우므로 쓰기 직전에 만든다
 run() {
   case "$1" in bad) image bad 500 ;; redirect) image redirect 302 ;; none) ;; *) image "$1" 200 ;; esac
-  IMAGE="$id/app:$1" bash <"$here/run-container.sh" >"$tmp/out" 2>"$tmp/err"
+  TMPDIR="$tmp/files" IMAGE="$id/app:$1" bash <"$here/run-container.sh" >"$tmp/out" 2>"$tmp/err"
   local rc=$?
   cat "$tmp/out" "$tmp/err" >>"$tmp/all"
   return $rc
@@ -76,10 +76,13 @@ run v1; rc=$?
 ok "처음 배포" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v1 true" ]'
 ok "프로필은 비밀값에 적힌 것보다 배포에서 정한 것이 우선이다" '"$real_docker" exec "$id" printenv SPRING_PROFILES_ACTIVE | grep -qx demo'
 ok "설정이 하나도 없어도 배포된다" '[ ! -s "$tmp/params" ]'
-ok "메모리와 로그 크기에 상한이 있다" '"$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.LogConfig.Config}}" "$id" | grep -q "^1258291200 .*max-size:10m"'
+ok "메모리와 로그 크기에 상한이 있고 서버를 다시 켜면 함께 켜진다" '[ "$("$real_docker" inspect -f "{{.HostConfig.Memory}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Config}}" "$id")" = "1258291200 unless-stopped map[max-file:3 max-size:10m]" ]'
+ok "자바는 메모리의 60%까지만 힙으로 쓴다" '"$real_docker" exec "$id" printenv JAVA_TOOL_OPTIONS | grep -qx -- "-XX:MaxRAMPercentage=60"'
+ok "관리 포트는 앱의 8081로 이어진다" '"$real_docker" port "$id" 8081 | grep -q ":$MANAGEMENT_PORT\$"'
 printf '/test/AI_MODEL\tmodel a=b\n/test/TOKEN\tfrom-params\n' >"$tmp/params"
 : >"$tmp/docker.log"; run v2; rc=$?
 ok "새 버전으로 바뀌고 이전 것은 남지 않는다" '[ $rc -eq 0 ] && [ "$(now)" = "$id/app:v2 true" ] && ! "$real_docker" container inspect "$id-previous" >/dev/null 2>&1'
+ok "옛 이미지를 지운다" '"$real_docker" image inspect "$id/app:v2" >/dev/null 2>&1 && ! "$real_docker" image inspect "$id/app:v1" >/dev/null 2>&1'
 ok "Parameter Store의 설정이 환경 변수로 들어간다" '[ "$("$real_docker" exec "$id" printenv AI_MODEL)" = "model a=b" ]'
 ok "같은 이름이면 비밀값이 우선이다" '[ "$("$real_docker" exec "$id" printenv TOKEN)" = top-secret ]'
 ok "이전 앱을 30초까지 기다려 끈다" 'grep -qx "stop -t 30 $id" "$tmp/docker.log"'
@@ -115,6 +118,7 @@ run none; rc=$?
 ok "이미지가 없으면 지금 앱을 건드리지 않는다" '[ $rc -ne 0 ] && [ "$(started)" = "$before" ]'
 ( flock 8; IMAGE="$id/app:v1" bash "$here/run-container.sh" >"$tmp/out" 2>&1 ) 8>"$tmp/lock"; rc=$?
 ok "배포가 겹치면 뒤의 것이 멈춘다" '[ $rc -ne 0 ] && grep -q "진행 중" "$tmp/out" && [ "$(started)" = "$before" ]'
+ok "비밀값을 적은 임시 파일이 남지 않는다" '[ -z "$(ls -A "$tmp/files")" ]'
 ok "비밀값이 출력에 없다" 'grep -q "되돌렸습니다" "$tmp/all" && ! grep -q top-secret "$tmp/all"'
 
 echo "# demo-mysql.sh"
@@ -184,6 +188,7 @@ body() { grep -o 'echo [A-Za-z0-9+/=]* |' "$tmp/aws.log" | cut -d' ' -f2 | base6
 has() { grep -qx -- "$1" <<<"$body"; }
 touch "$tmp/not-yet"; dep production; rc=$?; body=$(body)
 ok "운영 배포를 보낸다. 보낸 직후의 조회가 실패해도 기다린다" '[ $rc -eq 0 ] && sent && [ ! -e "$tmp/not-yet" ]'
+ok "공개 로그에서 서버 번호를 가린다" 'grep -qx "::add-mask::i-1" "$tmp/out"'
 ok "이름이 정확히 같고 켜져 있는 서버만 찾는다" 'grep -q "Name=tag:Name,Values=team-x-production-backend Name=instance-state-name,Values=running" "$tmp/aws.log"'
 ok "그 커밋의 이미지를 확인한다" 'grep -q -- "--repository-name team-x-backend --image-ids imageTag=$COMMIT" "$tmp/aws.log"'
 ok "서버가 받지 못한 명령은 1분 뒤 취소된다" 'grep -q -- "--timeout-seconds 60" "$tmp/aws.log"'
@@ -191,8 +196,10 @@ ok "서버의 오류 출력은 가져오지 않는다" '! grep -q StandardErrorC
 ok "운영 서버에 줄 값이 맞고 스크립트의 문법이 맞다" 'has "IMAGE=reg/team-x-backend:$COMMIT" && has SPRING_PROFILE=prod && has SECRET_NAME=team-x/production/backend && has PARAMETER_PATH=/team-x/production/backend && has AWS_REGION=test && bash -n <<<"$body"'
 dep demo; body=$(body)
 ok "시연은 시연의 프로필과 비밀값을 쓴다" 'has SPRING_PROFILE=demo && has SECRET_NAME=team-x/demo/backend && has PARAMETER_PATH=/team-x/demo/backend && grep -q "Values=team-x-demo-backend " "$tmp/aws.log"'
-echo InProgress >"$tmp/status"; dep demo; rc=$?
-ok "끝나지 않으면 실패로 끝난다" '[ $rc -ne 0 ] && grep -q InProgress "$tmp/out"'
+for s in InProgress Delayed; do
+  echo "$s" >"$tmp/status"; dep demo; rc=$?
+  ok "${s}에서 끝나지 않으면 120번(10분)까지 물어보고 실패로 끝난다" '[ $rc -ne 0 ] && grep -q "$s" "$tmp/out" && [ "$(grep -c -- "--query Status " "$tmp/aws.log")" -eq 120 ]'
+done
 echo Failed >"$tmp/status"; dep demo; rc=$?
 ok "서버에서 실패하면 실패로 끝난다" '[ $rc -ne 0 ] && sent'
 echo Success >"$tmp/status"; touch "$tmp/no-result"; dep demo; rc=$?; rm "$tmp/no-result"
@@ -204,6 +211,14 @@ ok "같은 이름의 서버가 2대면 보내지 않는다" '[ $rc -ne 0 ] && ! 
 echo i-1 >"$tmp/instances"; touch "$tmp/no-image"; dep demo; rc=$?; rm "$tmp/no-image"
 ok "이미지가 없으면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
 ok "AWS 오류는 코드만 보이고 사용자 이름은 보이지 않는다" 'grep -q "(AccessDeniedException)" "$tmp/out" && ! grep -q secret-user "$tmp/out"'
+for no in no-server no-send; do
+  touch "$tmp/$no"; dep demo; rc=$?; rm "$tmp/$no"
+  ok "${no}의 AWS 오류도 코드만 보인다" '[ $rc -ne 0 ] && grep -q "(AccessDeniedException)" "$tmp/out" && ! grep -q secret-user "$tmp/out"'
+done
+COMMIT=${COMMIT:1} dep demo; rc=$?
+ok "커밋이 40자리가 아니면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
+SERVICE_NAME='' dep demo; rc=$?
+ok "서비스 이름이 비었으면 보내지 않는다" '[ $rc -ne 0 ] && ! sent'
 for t in 2344:0 2345:1 0000:1 0010:1 0011:0; do
   echo "${t%:*}" >"$tmp/time"; dep production; rc=$?
   ok "운영 ${t%:*} → $([ "${t#*:}" = 0 ] && echo 배포 || echo 막음)" "$([ "${t#*:}" = 0 ] && echo '[ $rc -eq 0 ] && sent' || echo '[ $rc -ne 0 ] && ! sent && grep -q "23:45~00:10" "$tmp/out"')"
@@ -231,6 +246,7 @@ ok "시연: develop의 커밋은 된다" '[ "$(cc demo "$d")" = "$d" ]'
 ok "시연: main에만 있는 커밋도 된다" '[ "$(cc demo "$r")" = "$r" ]'
 ok "시연: 머지하지 않은 커밋은 막는다" '! cc demo "$x"'
 ok "커밋을 비우면 지금 커밋을 본다" '! cc demo "" && git checkout -q "$d" && [ "$(cc demo "")" = "$d" ]'
+ok "커밋 번호가 6자리면 막는다" '! cc demo "${d:0:6}"'
 ok "커밋 칸에 명령을 넣으면 막는다" '! cc demo "\$(id)" && ! cc demo "--all"'
 
 [ $failed -eq 0 ] && echo "배포 스크립트 검사 통과"
