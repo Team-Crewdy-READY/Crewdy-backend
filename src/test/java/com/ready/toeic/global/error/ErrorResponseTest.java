@@ -17,6 +17,7 @@ import jakarta.validation.constraints.NotNull;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -73,6 +74,12 @@ class ErrorResponseTest {
         expect(get("/api/answers").param("size", "51"), 400, size.formatted("50까지예요."));
         expect(get("/api/answers"), 400, size.formatted("꼭 필요한 값이에요."));
         expect(answer("{"), 400, body("INVALID_INPUT", "입력한 내용을 확인해 주세요."));
+    }
+
+    @Test
+    @DisplayName("[API 1-6] Tomcat이 읽지 못한 요청은 Tomcat이 정한 상태로 답한다")
+    void 읽지_못한_요청의_상태를_지킨다() throws Exception {
+        expect(get("/api/answers/413"), 413, body("FILE_TOO_LARGE", "파일이 너무 커요."));
     }
 
     @Test
@@ -200,6 +207,7 @@ class ErrorResponseTest {
         void answer(@PathVariable long answerId) {
             switch ((int) answerId) {
                 case 409 -> throw new AlreadyAnsweredException();
+                case 413 -> throw new InvalidParameterException("The request was too large", 413);
                 case 429 -> throw new TooManyAttemptsException(Duration.ofMillis(41_001));
                 case 1062 -> throw new DuplicateKeyException("insert", new SQLException("Duplicate entry 'learner@example.com'", "23000", 1062));
                 default -> throw new IllegalStateException("select secret from account");

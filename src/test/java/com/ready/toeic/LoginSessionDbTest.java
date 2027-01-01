@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ready.toeic.global.security.CurrentRole;
 import com.ready.toeic.global.security.LoginSession;
 import com.ready.toeic.global.security.Role;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.net.URI;
@@ -80,6 +82,9 @@ class LoginSessionDbTest {
     @Autowired
     MySQLContainer mysql;
 
+    @Autowired
+    MeterRegistry metrics;
+
     @BeforeEach
     void setUp() {
         Mockito.when(clock.instant()).thenReturn(NOW);
@@ -112,6 +117,10 @@ class LoginSessionDbTest {
         // 먼저 로그인한 기기를 다시 쓰면 두 번째 기기가 가장 오래 쓰지 않은 것이 된다
         at(NOW.plusSeconds(10));
         assertThat(status(devices.get(0))).isEqualTo(200);
+        // 화면이 저절로 보낸 요청은 쓴 것이 아니라서 두 번째 기기가 그대로 가장 오래됐다
+        at(NOW.plusSeconds(11));
+        cookies = devices.get(1);
+        assertThat(send("GET", "/api/me", "", "X-Background", "true").statusCode()).isEqualTo(200);
 
         devices.add(device());
 
@@ -366,6 +375,29 @@ class LoginSessionDbTest {
     }
 
     @Test
+    @DisplayName("[API 1-6] 형식이 깨진 폼은 400번대다. 로그인하지 않고 보낼 수 있어 ERROR 로그도 5xx 메트릭도 남기지 않는다")
+    void 깨진_폼은_서버_오류가_아니다(CapturedOutput output) throws Exception {
+        long before = serverErrors();
+        send("GET", "/api/me");
+        String form = "application/x-www-form-urlencoded";
+        HttpResponse<String> put = send("PUT", "/api/auth/password-resets", "email=%ZZ", "Content-Type", form);
+        HttpResponse<String> post = send("POST", "/api/auth/login", "role=%ZZ", "Content-Type", form);
+        cookies.clear();
+        HttpResponse<String> withoutToken = send("POST", "/api/auth/login", "role=%ZZ", "Content-Type", form);
+
+        assertThat(put.statusCode()).isBetween(400, 499);
+        assertThat(List.of(post.statusCode(), withoutToken.statusCode())).containsOnly(400);
+        assertThat(withoutToken.body()).isEqualTo(post.body()).contains("\"INVALID_INPUT\"");
+        assertThat(output).doesNotContain("ERROR");
+        assertThat(serverErrors()).isEqualTo(before);
+    }
+
+    /** 5xx 알람이 보는 메트릭 */
+    private long serverErrors() {
+        return metrics.find("http.server.requests").tag("outcome", "SERVER_ERROR").timers().stream().mapToLong(Timer::count).sum();
+    }
+
+    @Test
     @DisplayName("[D-083] 운영이 아니면 API 명세와 화면이 열린다")
     void 개발에서는_명세가_열린다() throws Exception {
         assertThat(send("GET", "/v3/api-docs").statusCode()).isEqualTo(200);
@@ -391,7 +423,7 @@ class LoginSessionDbTest {
         if (!cookies.isEmpty()) {
             request.header("Cookie", String.join("; ", cookies.entrySet().stream().map(c -> c.getKey() + "=" + c.getValue()).toList()));
         }
-        if (!method.equals("GET")) {
+        if (!method.equals("GET") && cookies.containsKey("XSRF-TOKEN")) {
             request.header("X-XSRF-TOKEN", cookies.get("XSRF-TOKEN"));
         }
         HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());

@@ -3,6 +3,7 @@ package com.ready.toeic.global.error;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -74,6 +75,12 @@ class GlobalExceptionHandler {
             return invalid(List.of(new ErrorBody.Field(name, UNREADABLE)));
         }
         return invalid(List.of());
+    }
+
+    /** Tomcat이 주소나 폼을 읽지 못했다. 깨졌으면 400, 너무 크면 413이다 */
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(InvalidParameterException e) {
+        return respond(e.getErrorCode(), HttpHeaders.EMPTY);
     }
 
     @ExceptionHandler
