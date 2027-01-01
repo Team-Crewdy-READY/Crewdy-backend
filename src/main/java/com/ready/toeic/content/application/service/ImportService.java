@@ -9,6 +9,8 @@ import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Optional;
+import org.hibernate.exception.ConstraintViolationException;
+import org.hibernate.exception.ConstraintViolationException.ConstraintKind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -68,7 +70,19 @@ public class ImportService {
         try {
             return transaction.execute(status -> save(importer, fileName, content, hash, accountId));
         } catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
+            return saveAgain(importer, fileName, content, hash, accountId);
+        }
+    }
+
+    /** 다시 봐도 UNIQUE에 걸리면 DB만 같게 보는 값(あ와 ア, ①과 ❶)이 있는 것이라 파일이 틀렸다고 알린다 */
+    private ImportResult saveAgain(FileImporter importer, String fileName, byte[] content, String hash, long accountId) {
+        try {
             return transaction.execute(status -> save(importer, fileName, content, hash, accountId));
+        } catch (DataIntegrityViolationException e) {
+            if (e.getCause() instanceof ConstraintViolationException c && c.getKind() == ConstraintKind.UNIQUE) {
+                throw InvalidImportException.file("이미 등록했거나 파일 안에서 겹치는 값이 있어요.");
+            }
+            throw e;
         }
     }
 

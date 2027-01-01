@@ -111,6 +111,31 @@ class LessonImportDbTest {
         assertRejected(HEADER + other, "[{\"row\":2,\"name\":\"title\",\"message\":\"이미 등록한 개념 자료예요.\"}]");
     }
 
+    @ParameterizedTest
+    @DisplayName("[D02] 글자가 달라도 DB가 같게 보는 제목(あ와 ア)은 서버 오류가 아니라 400이다. 한 파일에 있어도, 먼저 등록했어도 같다")
+    @CsvSource({"あ, ア", "①, ❶"})
+    void DB만_같게_보는_제목(String first, String second) throws Exception {
+        String one = "5,전치사," + title + first + ",본문,제공처,허용\n";
+        String other = "5,전치사," + title + second + ",본문,제공처,허용\n";
+        String fields = "[{\"row\":null,\"name\":\"file\",\"message\":\"이미 등록했거나 파일 안에서 겹치는 값이 있어요.\"}]";
+        assertRejected(HEADER + one + other, fields);
+        upload(HEADER + one).andExpect(status().isOk());
+        count();
+        assertRejected(HEADER + other, fields);
+    }
+
+    @Test
+    @DisplayName("[기획안 6장] 파트마다 그 파트의 유형으로 담는다. 먼저 등록한 제목도 유형이 다르면 쓸 수 있다")
+    void 다른_파트와_유형() throws Exception {
+        long part6 = rows.type(6);
+        String name = rows.strings("SELECT name FROM question_type WHERE id = " + part6).getFirst();
+        long part5 = rows.insert("question_type", "part", 5, "name", name, "sort_order", 1);
+        upload(HEADER + "5," + name + "," + title + ",본문,제공처,허용\n").andExpect(status().isOk());
+        upload(HEADER + "6," + name + "," + title + ",본문,제공처,허용\n").andExpect(status().isOk());
+        assertThat(rows.strings("SELECT CONCAT(part, ' ', type_id) FROM lesson WHERE title = '%s' ORDER BY id".formatted(title)))
+                .containsExactly("5 " + part5, "6 " + part6);
+    }
+
     @Test
     @DisplayName("[API 1-5] 같은 파일을 다시 올리면 처음 결과를 준다")
     void 같은_파일() throws Exception {

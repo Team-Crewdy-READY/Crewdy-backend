@@ -229,14 +229,16 @@ class ContentAdminDbTest {
     }
 
     @Test
-    @DisplayName("[API 8-1] 이유는 200자까지다. 단어와 개념 자료에는 이유의 종류를 받지 않는다")
+    @DisplayName("[API 8-1] 이유는 앞뒤 공백을 빼고 200자까지이고 한 때와 함께 남긴다. 단어와 개념 자료에는 이유의 종류를 받지 않는다")
     void 이유의_길이() throws Exception {
         for (String path : List.of("questions", "words", "lessons")) {
             long id = id(path);
             String body = "{\"status\":\"HIDDEN\",\"reasonCode\":\"OTHER\",\"reason\":\"%s\"}";
             change(path, id, body.formatted("😀".repeat(201))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields[0].name").value("reason"));
             assertUnchanged(path, id);
-            change(path, id, body.formatted("😀".repeat(200))).andExpect(status().isOk());
+            change(path, id, body.formatted(" " + "😀".repeat(200) + " ")).andExpect(status().isOk());
+            assertThat(rows.count("content_status_log", path.substring(0, path.length() - 1) + "_id = ? AND CHAR_LENGTH(reason) = 200"
+                    + " AND acted_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR", id)).isEqualTo(1);
         }
         assertThat(rows.count("content_status_log", "word_id = ? AND reason_kind IS NULL", word)).isEqualTo(1);
         assertThat(rows.count("content_status_log", "lesson_id = ? AND reason_kind IS NULL", lesson)).isEqualTo(1);
@@ -303,6 +305,10 @@ class ContentAdminDbTest {
 
         call(get("/api/admin/lessons").param("size", "2")).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].lessonId").value(newer))
                 .andExpect(jsonPath("$.items[1].lessonId").value(lesson));
+        long part6 = rows.insert("lesson", "part", 6, "type_id", rows.type(6), "title", "가짜 제목", "body", "가짜 본문", "provider", "가짜",
+                "permission_status", "ALLOWED", "status", "PUBLISHED");
+        call(get("/api/admin/lessons").param("size", "1")).andExpect(jsonPath("$.items[0].lessonId").value(part6))
+                .andExpect(jsonPath("$.items[0].part").value(6));
         assertThat(lessons.findLessons(List.of(typeId))).extracting(LessonContent::lessonId).containsExactly(lesson, newer);
         assertThat(lessons.findLesson(lesson)).contains(shown);
 
@@ -311,6 +317,8 @@ class ContentAdminDbTest {
         call(get("/api/admin/lessons").param("status", "HIDDEN").param("size", "1")).andExpect(jsonPath("$.items[0].lessonId").value(lesson));
         assertThat(lessons.findLessons(List.of(typeId))).extracting(LessonContent::lessonId).containsExactly(newer);
         assertThat(lessons.findLesson(lesson)).isEmpty();
+        call(get("/api/admin/lessons").param("status", "PUBLISHED").param("size", "2")).andExpect(jsonPath("$.items[0].lessonId").value(part6))
+                .andExpect(jsonPath("$.items[1].lessonId").value(newer));
 
         change("lessons", lesson, PUBLISH).andExpect(status().isOk())
                 .andExpect(content().json(item.formatted(lesson, type, "PUBLISHED"), JsonCompareMode.STRICT));
@@ -322,7 +330,12 @@ class ContentAdminDbTest {
     @Test
     @DisplayName("[내부 인터페이스 I02] 다른 유형의 자료는 빠지고, 없는 번호와 빈 목록은 빈 값이다")
     void 개념_자료를_읽는다() {
-        assertThat(lessons.findLessons(List.of(rows.type()))).isEmpty();
+        long part6 = rows.type(6);
+        assertThat(lessons.findLessons(List.of(part6))).isEmpty();
+        long other = rows.insert("lesson", "part", 6, "type_id", part6, "title", "가짜 제목", "body", "가짜 본문", "provider", "가짜",
+                "permission_status", "ALLOWED", "status", "PUBLISHED");
+        assertThat(lessons.findLessons(List.of(part6, typeId))).containsExactly(new LessonContent(lesson, 5, typeId, "가짜 제목", "가짜 본문"),
+                new LessonContent(other, 6, part6, "가짜 제목", "가짜 본문"));
         assertThat(lessons.findLessons(List.of())).isEmpty();
         assertThat(lessons.findLesson(999_999_999)).isEmpty();
     }
