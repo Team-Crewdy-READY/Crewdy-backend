@@ -26,14 +26,16 @@ public class ImportService {
     private final ImportFileRepository files;
     private final QuestionImporter questions;
     private final WordImporter words;
+    private final LessonImporter lessons;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
-    ImportService(ImportFileRepository files, QuestionImporter questions, WordImporter words,
+    ImportService(ImportFileRepository files, QuestionImporter questions, WordImporter words, LessonImporter lessons,
             TransactionTemplate transaction, Clock clock) {
         this.files = files;
         this.questions = questions;
         this.words = words;
+        this.lessons = lessons;
         this.transaction = transaction;
         this.clock = clock;
     }
@@ -44,6 +46,10 @@ public class ImportService {
 
     public ImportResult importWords(String fileName, byte[] content, long accountId) {
         return importFile(words, fileName, content, accountId);
+    }
+
+    public ImportResult importLessons(String fileName, byte[] content, long accountId) {
+        return importFile(lessons, fileName, content, accountId);
     }
 
     private ImportResult importFile(FileImporter importer, String fileName, byte[] content, long accountId) {
@@ -57,7 +63,7 @@ public class ImportService {
         }
     }
 
-    /** 같은 파일이나 같은 번호, 단어가 동시에 들어오면, 먼저 저장된 것이 보이는 새 트랜잭션에서 한 번 더 본다 */
+    /** 같은 파일이나 같은 번호, 단어, 제목이 동시에 들어오면, 먼저 저장된 것이 보이는 새 트랜잭션에서 한 번 더 본다 */
     private ImportResult saveOrRetry(FileImporter importer, String fileName, byte[] content, String hash, long accountId) {
         try {
             return transaction.execute(status -> save(importer, fileName, content, hash, accountId));

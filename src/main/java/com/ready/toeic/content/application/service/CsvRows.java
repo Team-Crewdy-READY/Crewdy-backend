@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -100,6 +101,11 @@ final class CsvRows {
     /** DB는 값을 견줄 때 이런 보이지 않는 글자를 무시한다. 파일 안의 중복을 볼 때도 뺀다 */
     static String withoutInvisible(String value) {
         return value.replaceAll("[\\p{Cc}\\p{Cf}\\x{034F}\\x{FE00}-\\x{FE0F}]", "");
+    }
+
+    /** DB의 UNIQUE처럼 대소문자와 전각·반각, 보이지 않는 글자만 다른 값을 같은 것으로 본다. 단어는 대소문자를 구분하므로 쓰지 않는다 */
+    static String key(String value) {
+        return withoutInvisible(Normalizer.normalize(value, Normalizer.Form.NFKC)).toLowerCase(Locale.ROOT);
     }
 
     /** 틀린 줄이 하나라도 있으면 모두 알리고 멈춘다 */

@@ -42,4 +42,11 @@ class ContentImportController {
     ImportResponse importWords(@AuthenticationPrincipal Long accountId, @RequestPart MultipartFile file) throws IOException {
         return ImportResponse.of(imports.importWords(Objects.requireNonNullElse(file.getOriginalFilename(), ""), file.getBytes(), accountId));
     }
+
+    @Operation(summary = "개념 자료 파일 등록", description = "UTF-8 CSV 하나. 5MB, 1,000줄까지. 한 줄이라도 틀리면 하나도 저장하지 않고 틀린 줄을 모두 알린다. "
+            + "같은 파일을 다시 올리면 처음 결과를 준다")
+    @PostMapping(path = "/api/admin/lessons/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    ImportResponse importLessons(@AuthenticationPrincipal Long accountId, @RequestPart MultipartFile file) throws IOException {
+        return ImportResponse.of(imports.importLessons(Objects.requireNonNullElse(file.getOriginalFilename(), ""), file.getBytes(), accountId));
+    }
 }

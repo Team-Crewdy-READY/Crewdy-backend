@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.ready.toeic.content.application.usecase.LessonContent;
+import com.ready.toeic.content.application.usecase.LessonUseCase;
 import com.ready.toeic.content.domain.entity.ContentStatusLogRepository;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -40,7 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** 문제와 단어는 모두 지어낸 것이다 (D-010). */
+/** 문제, 단어, 개념 자료는 모두 지어낸 것이다 (D-010). */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -55,6 +57,9 @@ class ContentAdminDbTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    LessonUseCase lessons;
+
     @MockitoSpyBean
     ContentStatusLogRepository logs;
 
@@ -63,6 +68,7 @@ class ContentAdminDbTest {
     String type;
     long question;
     long word;
+    long lesson;
 
     @BeforeEach
     void setUp() {
@@ -75,6 +81,7 @@ class ContentAdminDbTest {
         word = rows.word();
         rows.insert("word_meaning", "word_id", word, "seq", 1, "meaning", "가짜 뜻", "example", "A fake example.", "example_meaning", "가짜 예문의 뜻");
         rows.insert("word_meaning", "word_id", word, "seq", 2, "meaning", "두 번째 뜻");
+        lesson = lesson("가짜 제목");
     }
 
     @Test
@@ -114,7 +121,7 @@ class ContentAdminDbTest {
                 .andExpect(jsonPath("$.items.length()").value(2)).andExpect(jsonPath("$.items[1].questionId").value(second));
         call(get("/api/admin/questions").param("type", type).param("size", "2").param("page", "1")).andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.page").value(1)).andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].questionId").value(third));
-        for (String path : List.of("/api/admin/questions", "/api/admin/words")) {
+        for (String path : List.of("/api/admin/questions", "/api/admin/words", "/api/admin/lessons")) {
             for (int page : new int[] {90_000, Integer.MAX_VALUE}) {
                 call(get(path).param("page", "" + page)).andExpect(status().isOk())
                         .andExpect(content().json("{\"items\":[],\"page\":%d,\"hasNext\":false}".formatted(page), JsonCompareMode.STRICT));
@@ -125,7 +132,8 @@ class ContentAdminDbTest {
     @ParameterizedTest
     @DisplayName("[API 1-2] 쪽의 값이 범위 밖이거나 모르는 값으로 거르면 400이고 그 칸을 알린다")
     @CsvSource({"questions, page, -1", "questions, size, 0", "questions, size, 51", "questions, status, DRAFT", "questions, part, five",
-            "words, page, -1", "words, size, 0", "words, size, 51", "words, status, DRAFT"})
+            "words, page, -1", "words, size, 0", "words, size, 51", "words, status, DRAFT",
+            "lessons, page, -1", "lessons, size, 0", "lessons, size, 51", "lessons, status, DRAFT"})
     void 틀린_쪽(String path, String name, String value) throws Exception {
         call(get("/api/admin/" + path).param(name, value)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.fields.length()").value(1)).andExpect(jsonPath("$.fields[0].name").value(name));
@@ -167,6 +175,7 @@ class ContentAdminDbTest {
     void 할_수_없는_변경() throws Exception {
         assertConflict("questions", question, PUBLISH);
         assertConflict("words", word, PUBLISH);
+        assertConflict("lessons", lesson, PUBLISH);
 
         long replaced = rows.question(typeId, null);
         jdbc.update("UPDATE question SET status = 'HIDDEN', replaced_by_id = ? WHERE id = ?", question, replaced);
@@ -176,14 +185,18 @@ class ContentAdminDbTest {
         for (String permission : List.of("STOPPED", "UNCHECKED")) {
             jdbc.update("UPDATE question SET status = 'HIDDEN', permission_status = ? WHERE id = ?", permission, question);
             jdbc.update("UPDATE word SET status = 'HIDDEN', permission_status = ? WHERE id = ?", permission, word);
+            jdbc.update("UPDATE lesson SET status = 'HIDDEN', permission_status = ? WHERE id = ?", permission, lesson);
             assertConflict("questions", question, PUBLISH);
             assertConflict("words", word, PUBLISH);
+            assertConflict("lessons", lesson, PUBLISH);
         }
         assertConflict("questions", question, HIDE);
         assertConflict("words", word, HIDE);
+        assertConflict("lessons", lesson, HIDE);
 
         change("questions", 999_999_999, HIDE).andExpect(status().isNotFound());
         change("words", 999_999_999, HIDE).andExpect(status().isNotFound());
+        change("lessons", 999_999_999, HIDE).andExpect(status().isNotFound());
     }
 
     @Test
@@ -191,8 +204,10 @@ class ContentAdminDbTest {
     void 허락이_중지된_것을_숨긴다() throws Exception {
         jdbc.update("UPDATE question SET permission_status = 'STOPPED' WHERE id = ?", question);
         jdbc.update("UPDATE word SET permission_status = 'STOPPED' WHERE id = ?", word);
+        jdbc.update("UPDATE lesson SET permission_status = 'STOPPED' WHERE id = ?", lesson);
         change("questions", question, HIDE).andExpect(status().isOk()).andExpect(jsonPath("$.permissionStatus").value("STOPPED"));
         change("words", word, HIDE).andExpect(status().isOk());
+        change("lessons", lesson, HIDE).andExpect(status().isOk());
     }
 
     @ParameterizedTest(name = "{0} → {1}")
@@ -214,23 +229,24 @@ class ContentAdminDbTest {
     }
 
     @Test
-    @DisplayName("[API 8-1] 이유는 200자까지다. 단어에는 이유의 종류를 받지 않는다")
+    @DisplayName("[API 8-1] 이유는 200자까지다. 단어와 개념 자료에는 이유의 종류를 받지 않는다")
     void 이유의_길이() throws Exception {
-        for (String path : List.of("questions", "words")) {
-            long id = path.equals("words") ? word : question;
+        for (String path : List.of("questions", "words", "lessons")) {
+            long id = id(path);
             String body = "{\"status\":\"HIDDEN\",\"reasonCode\":\"OTHER\",\"reason\":\"%s\"}";
             change(path, id, body.formatted("😀".repeat(201))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields[0].name").value("reason"));
             assertUnchanged(path, id);
             change(path, id, body.formatted("😀".repeat(200))).andExpect(status().isOk());
         }
         assertThat(rows.count("content_status_log", "word_id = ? AND reason_kind IS NULL", word)).isEqualTo(1);
+        assertThat(rows.count("content_status_log", "lesson_id = ? AND reason_kind IS NULL", lesson)).isEqualTo(1);
     }
 
     @ParameterizedTest
     @DisplayName("[D02] 둘이 함께 숨겨도 한 번만 바뀌고 기록도 하나다")
-    @ValueSource(strings = {"questions", "words"})
+    @ValueSource(strings = {"questions", "words", "lessons"})
     void 함께_숨긴다(String path) throws Exception {
-        long id = path.equals("words") ? word : question;
+        long id = id(path);
         CyclicBarrier start = new CyclicBarrier(2);
         Callable<Integer> hide = () -> {
             start.await();
@@ -246,9 +262,9 @@ class ContentAdminDbTest {
 
     @ParameterizedTest
     @DisplayName("[docs#172] 작업 기록을 남기지 못하면 상태도 바뀌지 않는다")
-    @ValueSource(strings = {"questions", "words"})
+    @ValueSource(strings = {"questions", "words", "lessons"})
     void 기록이_실패(String path) throws Exception {
-        long id = path.equals("words") ? word : question;
+        long id = id(path);
         doThrow(new IllegalStateException("가짜 오류")).when(logs).save(any());
         change(path, id, HIDE).andExpect(status().isInternalServerError());
         assertUnchanged(path, id);
@@ -278,10 +294,44 @@ class ContentAdminDbTest {
     }
 
     @Test
+    @DisplayName("[API 8-4] 개념 자료 목록은 최근에 등록한 것부터이다. 숨긴 것은 학습에 주지 않고, 다시 공개하면 준다")
+    void 개념_자료() throws Exception {
+        String item = """
+                {"lessonId":%d,"part":5,"type":"%s","title":"가짜 제목","body":"가짜 본문","status":"%s","permissionStatus":"ALLOWED"}""";
+        long newer = lesson("새 제목");
+        LessonContent shown = new LessonContent(lesson, 5, typeId, "가짜 제목", "가짜 본문");
+
+        call(get("/api/admin/lessons").param("size", "2")).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].lessonId").value(newer))
+                .andExpect(jsonPath("$.items[1].lessonId").value(lesson));
+        assertThat(lessons.findLessons(List.of(typeId))).extracting(LessonContent::lessonId).containsExactly(lesson, newer);
+        assertThat(lessons.findLesson(lesson)).contains(shown);
+
+        change("lessons", lesson, "{\"status\":\"HIDDEN\",\"reason\":\"설명이 틀림\"}").andExpect(status().isOk())
+                .andExpect(content().json(item.formatted(lesson, type, "HIDDEN"), JsonCompareMode.STRICT));
+        call(get("/api/admin/lessons").param("status", "HIDDEN").param("size", "1")).andExpect(jsonPath("$.items[0].lessonId").value(lesson));
+        assertThat(lessons.findLessons(List.of(typeId))).extracting(LessonContent::lessonId).containsExactly(newer);
+        assertThat(lessons.findLesson(lesson)).isEmpty();
+
+        change("lessons", lesson, PUBLISH).andExpect(status().isOk())
+                .andExpect(content().json(item.formatted(lesson, type, "PUBLISHED"), JsonCompareMode.STRICT));
+        assertThat(lessons.findLesson(lesson)).contains(shown);
+        assertThat(rows.strings("SELECT CONCAT_WS(' | ', action, reason, acted_by) FROM content_status_log WHERE lesson_id = %d ORDER BY id".formatted(lesson)))
+                .containsExactly("HIDE | 설명이 틀림 | 12", "PUBLISH | 확인해 보니 맞음 | 12");
+    }
+
+    @Test
+    @DisplayName("[내부 인터페이스 I02] 다른 유형의 자료는 빠지고, 없는 번호와 빈 목록은 빈 값이다")
+    void 개념_자료를_읽는다() {
+        assertThat(lessons.findLessons(List.of(rows.type()))).isEmpty();
+        assertThat(lessons.findLessons(List.of())).isEmpty();
+        assertThat(lessons.findLesson(999_999_999)).isEmpty();
+    }
+
+    @Test
     @DisplayName("[API 1-8] 로그인 안 함은 401, 학습자와 운영 관리자는 403이고 바꾸지 않는다")
     void 권한() throws Exception {
-        for (String path : List.of("questions", "words")) {
-            long id = path.equals("words") ? word : question;
+        for (String path : List.of("questions", "words", "lessons")) {
+            long id = id(path);
             for (var request : List.of(get("/api/admin/" + path), patch("/api/admin/" + path + "/" + id).contentType(MediaType.APPLICATION_JSON).content(HIDE))) {
                 mvc.perform(request.with(csrf())).andExpect(status().isUnauthorized());
             }
@@ -324,12 +374,30 @@ class ContentAdminDbTest {
     }
 
     private void assertUnchanged(String path, long id) {
-        assertThat(rows.count(path.equals("words") ? "word" : "question", "id = ? AND status = 'PUBLISHED'", id)).isEqualTo(1);
+        assertThat(rows.count(table(path), "id = ? AND status = 'PUBLISHED'", id)).isEqualTo(1);
         assertThat(countLogs(path, id)).isZero();
     }
 
     private int countLogs(String path, long id) {
-        return rows.count("content_status_log", (path.equals("words") ? "word_id" : "question_id") + " = ?", id);
+        return rows.count("content_status_log", table(path) + "_id = ?", id);
+    }
+
+    /** words → word */
+    private static String table(String path) {
+        return path.substring(0, path.length() - 1);
+    }
+
+    private long id(String path) {
+        return switch (path) {
+            case "words" -> word;
+            case "lessons" -> lesson;
+            default -> question;
+        };
+    }
+
+    private long lesson(String title) {
+        return rows.insert("lesson", "part", 5, "type_id", typeId, "title", title, "body", "가짜 본문", "provider", "가짜",
+                "permission_status", "ALLOWED", "status", "PUBLISHED");
     }
 
     private ResultActions change(String path, long id, String body) throws Exception {

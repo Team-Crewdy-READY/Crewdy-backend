@@ -18,9 +18,10 @@ public class ContentStatusLog {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** 문제와 단어 가운데 하나만 채운다 */
+    /** 셋 가운데 하나만 채운다 */
     private Long questionId;
     private Long wordId;
+    private Long lessonId;
 
     @Enumerated(EnumType.STRING)
     private StatusAction action;
@@ -49,6 +50,12 @@ public class ContentStatusLog {
     public static ContentStatusLog ofWord(long wordId, StatusAction action, String reason, long actedBy, Instant actedAt) {
         ContentStatusLog log = of(action, reason, actedBy, actedAt);
         log.wordId = wordId;
+        return log;
+    }
+
+    public static ContentStatusLog ofLesson(long lessonId, StatusAction action, String reason, long actedBy, Instant actedAt) {
+        ContentStatusLog log = of(action, reason, actedBy, actedAt);
+        log.lessonId = lessonId;
         return log;
     }
 

@@ -2,12 +2,13 @@ package com.ready.toeic.content.presentation;
 
 import com.ready.toeic.content.application.service.ContentAdminService;
 import com.ready.toeic.content.domain.ContentStatus;
+import com.ready.toeic.content.presentation.dto.LessonResponse;
 import com.ready.toeic.content.presentation.dto.PageResponse;
 import com.ready.toeic.content.presentation.dto.QuestionDetailResponse;
 import com.ready.toeic.content.presentation.dto.QuestionStatusRequest;
 import com.ready.toeic.content.presentation.dto.QuestionSummaryResponse;
+import com.ready.toeic.content.presentation.dto.StatusRequest;
 import com.ready.toeic.content.presentation.dto.WordResponse;
-import com.ready.toeic.content.presentation.dto.WordStatusRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -21,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "콘텐츠 관리자: 문제와 어휘")
+@Tag(name = "콘텐츠 관리자: 문제, 어휘, 개념 자료")
 @ApiResponse(responseCode = "200", description = "OK")
 @ApiResponse(responseCode = "400", description = "INVALID_INPUT", content = {})
 @ApiResponse(responseCode = "401", description = "UNAUTHENTICATED", content = {})
@@ -70,7 +71,22 @@ class ContentAdminController {
     @ApiResponse(responseCode = "404", description = "NOT_FOUND", content = {})
     @ApiResponse(responseCode = "409", description = "INVALID_QUESTION_STATUS", content = {})
     @PatchMapping("/api/admin/words/{wordId}")
-    WordResponse changeWordStatus(@AuthenticationPrincipal Long accountId, @PathVariable long wordId, @RequestBody WordStatusRequest request) {
+    WordResponse changeWordStatus(@AuthenticationPrincipal Long accountId, @PathVariable long wordId, @RequestBody StatusRequest request) {
         return WordResponse.of(content.changeWordStatus(wordId, request.status(), request.reason(), accountId));
+    }
+
+    @Operation(summary = "개념 자료 목록", description = "최근에 등록한 것부터")
+    @GetMapping("/api/admin/lessons")
+    PageResponse<LessonResponse> listLessons(@RequestParam(required = false) ContentStatus status, @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
+        return PageResponse.of(content.listLessons(status, page, size), LessonResponse::of);
+    }
+
+    @Operation(summary = "개념 자료 숨기기, 다시 공개", description = "이미 그 상태이거나, 허락 상태가 허용이 아닌 것을 다시 공개하면 409")
+    @ApiResponse(responseCode = "404", description = "NOT_FOUND", content = {})
+    @ApiResponse(responseCode = "409", description = "INVALID_QUESTION_STATUS", content = {})
+    @PatchMapping("/api/admin/lessons/{lessonId}")
+    LessonResponse changeLessonStatus(@AuthenticationPrincipal Long accountId, @PathVariable long lessonId, @RequestBody StatusRequest request) {
+        return LessonResponse.of(content.changeLessonStatus(lessonId, request.status(), request.reason(), accountId));
     }
 }

@@ -5,6 +5,7 @@ import com.ready.toeic.content.domain.HideReason;
 import com.ready.toeic.content.domain.StatusAction;
 import com.ready.toeic.content.domain.entity.ContentStatusLog;
 import com.ready.toeic.content.domain.entity.ContentStatusLogRepository;
+import com.ready.toeic.content.domain.entity.LessonRepository;
 import com.ready.toeic.content.domain.entity.Question;
 import com.ready.toeic.content.domain.entity.QuestionRepository;
 import com.ready.toeic.content.domain.entity.QuestionTypeRepository;
@@ -24,7 +25,7 @@ import org.springframework.data.domain.SliceImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 콘텐츠 관리자의 문제·단어 목록과 숨기기, 다시 공개 (API명세서 8장) */
+/** 콘텐츠 관리자의 문제·단어·개념 자료 목록과 숨기기, 다시 공개 (API명세서 8장) */
 @Service
 @Transactional(readOnly = true)
 public class ContentAdminService {
@@ -32,13 +33,16 @@ public class ContentAdminService {
     private final QuestionRepository questions;
     private final QuestionTypeRepository types;
     private final WordRepository words;
+    private final LessonRepository lessons;
     private final ContentStatusLogRepository logs;
     private final Clock clock;
 
-    ContentAdminService(QuestionRepository questions, QuestionTypeRepository types, WordRepository words, ContentStatusLogRepository logs, Clock clock) {
+    ContentAdminService(QuestionRepository questions, QuestionTypeRepository types, WordRepository words, LessonRepository lessons,
+            ContentStatusLogRepository logs, Clock clock) {
         this.questions = questions;
         this.types = types;
         this.words = words;
+        this.lessons = lessons;
         this.logs = logs;
         this.clock = clock;
     }
@@ -93,6 +97,20 @@ public class ContentAdminService {
         checkChanged(changed, words.existsById(wordId));
         logs.save(ContentStatusLog.ofWord(wordId, action(status), reason.strip(), accountId, now()));
         return words.findRow(wordId);
+    }
+
+    public Slice<LessonRepository.Row> listLessons(ContentStatus status, int page, int size) {
+        PageRequest request = PageRequest.of(page, size);
+        return isTooFar(request) ? new SliceImpl<>(List.of(), request, false) : lessons.findRows(status, request);
+    }
+
+    @Transactional
+    public LessonRepository.Row changeLessonStatus(long lessonId, ContentStatus status, String reason, long accountId) {
+        check(status, reason, new ArrayList<>());
+        int changed = status == ContentStatus.HIDDEN ? lessons.hide(lessonId) : lessons.publish(lessonId);
+        checkChanged(changed, lessons.existsById(lessonId));
+        logs.save(ContentStatusLog.ofLesson(lessonId, action(status), reason.strip(), accountId, now()));
+        return lessons.findRow(lessonId);
     }
 
     /** JPA가 셀 수 있는 자리를 넘은 쪽. 끝을 지난 쪽이므로 빈 목록이다 (API명세서 1-2) */

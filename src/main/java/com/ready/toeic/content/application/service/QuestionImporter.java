@@ -6,7 +6,6 @@ import com.ready.toeic.content.domain.entity.Question;
 import com.ready.toeic.content.domain.entity.QuestionRepository;
 import com.ready.toeic.content.domain.entity.QuestionType;
 import com.ready.toeic.content.domain.entity.QuestionTypeRepository;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -80,7 +79,7 @@ class QuestionImporter implements FileImporter {
 
     private static void check(CsvRows.Row row, Set<String> typeNames, Set<String> seen) {
         String code = row.require("code", 50);
-        if (code != null && !seen.add(key(code))) {
+        if (code != null && !seen.add(CsvRows.key(code))) {
             row.error("code", "파일 안에 같은 문제 번호가 있어요.");
         }
         String part = row.require("part");
@@ -135,17 +134,12 @@ class QuestionImporter implements FileImporter {
         if (codes.isEmpty()) {
             return;
         }
-        Set<String> existing = questions.findExistingNos(codes).stream().map(QuestionImporter::key).collect(Collectors.toSet());
+        Set<String> existing = questions.findExistingNos(codes).stream().map(CsvRows::key).collect(Collectors.toSet());
         for (CsvRows.Row row : csv.rows) {
-            if (row.get("code") != null && existing.contains(key(row.get("code")))) {
+            if (row.get("code") != null && existing.contains(CsvRows.key(row.get("code")))) {
                 row.error("code", "이미 등록한 문제 번호예요.");
             }
         }
-    }
-
-    /** DB의 UNIQUE처럼 대소문자와 전각·반각, 보이지 않는 글자만 다른 번호를 같은 것으로 본다 */
-    private static String key(String code) {
-        return CsvRows.withoutInvisible(Normalizer.normalize(code, Normalizer.Form.NFKC)).toLowerCase(Locale.ROOT);
     }
 
     private Map<String, Long> typeIds() {
