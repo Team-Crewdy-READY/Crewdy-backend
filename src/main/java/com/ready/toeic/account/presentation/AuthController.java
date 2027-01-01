@@ -45,10 +45,11 @@ class AuthController {
         return consents.current();
     }
 
-    @Operation(summary = "로그인", description = "1~4번째로 틀리면 401, 5번째부터 429와 Retry-After")
+    @Operation(summary = "로그인", description = "1~4번째로 틀리면 401, 5번째부터 429와 Retry-After. 한 IP에서 10분에 100번을 넘거나 로그인이 몰려도 429")
     @ApiResponse(responseCode = "200", description = "로그인됨")
     @ApiResponse(responseCode = "400", description = "INVALID_INPUT", content = {})
     @ApiResponse(responseCode = "401", description = "LOGIN_FAILED", content = {})
+    @ApiResponse(responseCode = "403", description = "CSRF_INVALID", content = {})
     @ApiResponse(responseCode = "429", description = "TOO_MANY_ATTEMPTS", content = {})
     @PostMapping("/login")
     MeResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
@@ -60,6 +61,7 @@ class AuthController {
     @Operation(summary = "로그아웃", description = "이 기기만 끝낸다")
     @ApiResponse(responseCode = "204", description = "로그아웃됨")
     @ApiResponse(responseCode = "401", description = "UNAUTHENTICATED", content = {})
+    @ApiResponse(responseCode = "403", description = "CSRF_INVALID", content = {})
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void logout(HttpServletRequest request, HttpServletResponse response) {

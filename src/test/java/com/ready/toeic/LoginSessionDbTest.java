@@ -370,6 +370,21 @@ class LoginSessionDbTest {
     }
 
     @Test
+    @DisplayName("[개발규칙 5장] IP를 지어내 바꿔도 로그인 제한을 피할 수 없고, 진짜 IP가 다르면 따로 센다")
+    void 지어낸_IP로_제한을_피할_수_없다() throws Exception {
+        send("GET", "/api/me");
+        String wrong = credentials().replace("made-up-password", "wrong");
+        for (int i = 1; i <= 5; i++) {
+            assertThat(loginFrom("198.51.100." + i + ", 203.0.113.9, 10.0.0.5", wrong)).isEqualTo(i < 5 ? 401 : 429);
+        }
+        assertThat(loginFrom("198.51.100.1, 203.0.113.10, 10.0.0.5", credentials())).isEqualTo(200);
+    }
+
+    private int loginFrom(String forwardedFor, String body) throws Exception {
+        return send("POST", "/api/auth/login", body, "Content-Type", "application/json", "X-Forwarded-For", forwardedFor).statusCode();
+    }
+
+    @Test
     @DisplayName("[개발규칙 5장] 로그인해도 앱 포트에 Actuator가 없다")
     void 로그인해도_Actuator가_없다() throws Exception {
         send("GET", "/api/me");

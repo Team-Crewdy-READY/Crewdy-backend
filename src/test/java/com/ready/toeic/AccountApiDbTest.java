@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ready.toeic.account.application.service.PasswordHasher;
 import com.ready.toeic.account.application.usecase.StudyProfile;
 import com.ready.toeic.account.application.usecase.StudyProfileUseCase;
+import com.ready.toeic.account.presentation.dto.LoginRequest;
 import com.ready.toeic.global.error.BaseException;
 import com.ready.toeic.global.error.CommonErrorCode;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -70,6 +72,8 @@ class AccountApiDbTest {
     static final String LOGIN_FAILED = "{\"code\":\"LOGIN_FAILED\",\"message\":\"이메일이나 비밀번호가 맞지 않아요.\",\"fields\":[]}";
     static final String TOO_MANY = "{\"code\":\"TOO_MANY_ATTEMPTS\",\"message\":\"잠시 뒤에 다시 시도해 주세요.\",\"fields\":[]}";
 
+    static final AtomicInteger LAST_IP = new AtomicInteger();
+
     @Autowired
     MockMvc mvc;
 
@@ -90,11 +94,13 @@ class AccountApiDbTest {
 
     TestRows rows;
     String email;
+    String ip;
     long id;
 
     @BeforeEach
     void setUp() {
         at(NOW);
+        ip = nextIp();
         rows = new TestRows(jdbc);
         email = TestRows.unique() + "@example.com";
         id = rows.account(email, passwords.hash(PASSWORD), "LEARNER");
@@ -176,6 +182,66 @@ class AccountApiDbTest {
         login(email, PASSWORD).andExpect(status().isOk());
     }
 
+    @ParameterizedTest
+    @DisplayName("[API 1-6] 너무 길거나 쓸 수 없는 글자가 있거나 글자가 아닌 값은 400이다")
+    @CsvSource(delimiter = '|', textBlock = """
+            {"email":"a@example.com","password":"\\ud800"}         | password
+            {"email":"\\ud800@example.com","password":"made-up"}  | email
+            {"email":1,"password":"made-up"}                      | email
+            {"email":"a@example.com","password":true}             | password
+            {"email":"a@example.com","password":1.5}              | password
+            """)
+    void 틀린_로그인_값(String body, String field) throws Exception {
+        loginBody(body).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.fields.length()").value(1)).andExpect(jsonPath("$.fields[0].name").value(field));
+    }
+
+    @Test
+    @DisplayName("[docs#171] 이메일은 254자, 비밀번호는 128자까지 받는다. 짝이 맞는 이모지는 쓸 수 있다")
+    void 길이의_끝() throws Exception {
+        String longest = "a".repeat(242) + "@example.com";
+        login(longest, "😀".repeat(64)).andExpect(status().isUnauthorized());
+        login("a" + longest, "made-up").andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields[0].name").value("email"));
+        login(email, "a".repeat(129)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields[0].name").value("password"));
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 로그인 요청을 글자로 바꿔도 이메일과 비밀번호가 없다")
+    void 요청에_비밀값이_없다() {
+        assertThat(new LoginRequest(email, PASSWORD).toString()).doesNotContain(email, PASSWORD);
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] 한 IP의 101번째 로그인은 이메일이 달라도 맞아도 429이고, 다른 IP는 로그인된다")
+    void 한_IP는_100번까지다() throws Exception {
+        for (int i = 1; i <= 100; i++) {   // 5번째부터는 막혀서 비밀번호를 계산하지 않는다
+            login("nobody-" + email, "wrong");
+            at(NOW.plusSeconds(60));   // 첫 번째만 일찍 보낸다. 기다릴 시간은 가장 오래된 것으로 정한다
+        }
+        at(NOW.plusSeconds(90));
+        login(email, PASSWORD).andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "510"))
+                .andExpect(content().json(TOO_MANY, JsonCompareMode.STRICT));
+        ip = nextIp();
+        login(email, PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("[D-099] 내 정보를 보거나 로그인에 실패한 것은 쓴 날로 적지 않는다")
+    void 보기만_하면_적지_않는다() throws Exception {
+        jdbc.update("UPDATE account SET last_active_on = '2026-01-13', deletion_notified_at = ? WHERE id = ?", TestRows.AT, id);
+        mvc.perform(get("/api/me").with(as("LEARNER"))).andExpect(status().isOk());
+        login(email, "wrong").andExpect(status().isUnauthorized());
+        assertThat(rows.count("account", "id = ? AND last_active_on = '2026-01-13' AND deletion_notified_at = ?", id, TestRows.AT)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("[D-086] 쓴 날이 비어 있는 계정도 로그인하면 적는다")
+    void 처음_쓴_날을_적는다() throws Exception {
+        assertThat(rows.count("account", "id = ? AND last_active_on IS NULL", id)).isEqualTo(1);
+        login(email, PASSWORD).andExpect(status().isOk());
+        assertThat(rows.count("account", "id = ? AND last_active_on = '2027-01-13'", id)).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("[D-086] 로그인하면 마지막으로 쓴 날을 KST로 적고 삭제를 알린 시각을 비운다")
     void 쓴_날을_적는다() throws Exception {
@@ -195,6 +261,7 @@ class AccountApiDbTest {
         goal("{\"dailyCount\":20}").andExpect(goalIs("700", "\"2027-02-28\"", "20"));
         goal("{\"examDate\":null}").andExpect(goalIs("700", "null", "20"));
         mvc.perform(get("/api/me").with(as("LEARNER"))).andExpect(goalIs("700", "null", "20"));
+        goal("{\"targetScore\":null,\"dailyCount\":null}").andExpect(goalIs("null", "null", "null"));
         assertThat(rows.count("learning_goal", "account_id = ?", id)).isEqualTo(1);
     }
 
@@ -221,6 +288,9 @@ class AccountApiDbTest {
             {"targetScore":""}            | targetScore
             {"dailyCount":10.5}           | dailyCount
             {"examDate":""}               | examDate
+            {"examDate":[]}               | examDate
+            {"examDate":[2099,1,13]}      | examDate
+            {"examDate":20990113}         | examDate
             {"examDate":"2027-01-12"}     | examDate
             {"examDate":"+10000-01-01"}   | examDate
             {"examDate":"2027-02-30"}     | examDate
@@ -231,6 +301,14 @@ class AccountApiDbTest {
         goal(body).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.fields.length()").value(1)).andExpect(jsonPath("$.fields[0].name").value(field));
         assertThat(rows.count("learning_goal", "account_id = ?", id)).isZero();
+    }
+
+    @Test
+    @DisplayName("[API 2장] KST로 날짜가 바뀌면 어제는 400이고 오늘은 저장된다")
+    void 시험일은_KST로_본다() throws Exception {
+        at(NOW.plusSeconds(1));   // KST 01-14 00:00:00, UTC로는 아직 01-13
+        goal("{\"examDate\":\"2027-01-13\"}").andExpect(status().isBadRequest());
+        goal("{\"examDate\":\"2027-01-14\"}").andExpect(status().isOk());
     }
 
     @Test
@@ -282,7 +360,8 @@ class AccountApiDbTest {
         at(NOW.plusSeconds(5));
         aiConsent(on).andExpect(status().isOk());
         assertThat(profiles.getStudyProfile(id).aiConsentedAt()).isEqualTo(NOW);
-        assertThat(rows.count("ai_consent_log", "account_id = ? AND agreed AND consent_version = '2026-12-v1'", id)).isEqualTo(1);
+        assertThat(rows.count("ai_consent_log", "account_id = ? AND agreed AND consent_version = '2026-12-v1' AND changed_at = '2027-01-13 14:59:59'", id))
+                .isEqualTo(1);
 
         // 끌 때는 버전을 보지 않고, 보내도 남기지 않는다
         aiConsent("{\"aiConsent\":false,\"consentVersion\":\"old\"}").andExpect(status().isOk()).andExpect(jsonPath("$.aiConsent").value(false));
@@ -382,8 +461,19 @@ class AccountApiDbTest {
     }
 
     private ResultActions login(String who, String password) throws Exception {
-        return mvc.perform(post("/api/auth/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(who, password)));
+        return loginBody("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(who, password));
+    }
+
+    private ResultActions loginBody(String body) throws Exception {
+        return mvc.perform(post("/api/auth/login").with(csrf()).with(request -> {
+            request.setRemoteAddr(ip);
+            return request;
+        }).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    /** 횟수를 메모리에 세므로 테스트끼리 섞이지 않게 IP를 나눈다 */
+    private static String nextIp() {
+        return "203.0.113." + LAST_IP.incrementAndGet();
     }
 
     private ResultActions goal(String body) throws Exception {
