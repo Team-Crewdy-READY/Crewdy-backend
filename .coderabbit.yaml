@@ -1,36 +1,40 @@
-# CodeRabbit 설정. CodeRabbit 리뷰는 참고용이고 승인으로 세지 않는다 (CONTRIBUTING 3장).
+# CodeRabbit 설정. develop → main 릴리스 PR에서만 쓴다. 저절로 돌지 않으니 그 PR에 @coderabbitai review 라고 댓글을 단다.
+# 리뷰는 참고용이고 승인으로 세지 않는다 (docs 레포의 CONTRIBUTING 2-2, 3장).
 language: "ko-KR"
-tone_instructions: "짧은 한국어 평서문. 근거 파일:줄과 기획안 장 번호·결정 번호(D-xxx)를 함께 적는다."
-early_access: false
+tone_instructions: "짧은 한국어 평서문. 근거로 파일:줄을 적는다. 결정 번호(D-xxx)와 문서의 장 번호는 직접 읽은 것만 적는다."
 reviews:
-  profile: "chill"
-  request_changes_workflow: false
-  high_level_summary: true
-  poem: false
-  collapse_walkthrough: true
   auto_review:
-    enabled: true
-    drafts: false
-    base_branches: ["develop"]
-  path_filters:
-    - "!**/gradle/wrapper/**"
+    enabled: false   # CodeRabbit 웹의 Global overrides에서도 껐다. 그쪽이 이 파일보다 앞서니 켜려면 둘 다 바꾼다
+  review_status: false   # 켜 두면 develop으로 가는 PR마다 건너뛰었다는 댓글을 단다
+  auto_approvals:
+    enabled: false
+  path_filters:          # 남은 파일이 한도(무료 공개 레포는 100~300개)를 넘으면 리뷰를 통째로 건너뛴다
+    - "!src/test/**"
   path_instructions:
     - path: "**/*"
       instructions: |
-        규칙 원본은 https://github.com/Team-Crewdy-READY/Crewdy-docs 의 docs/05-convention/개발규칙.md 1장이다.
-        - 기획안 4장의 지금 마일스톤(M0) 밖 기능, 11장 미정 사항을 임의로 정한 코드.
-        - 비밀값, .env, 실제 개인정보, 협력 학원의 실제 문제·해설로 보이는 내용.
-    - path: "src/**"
+        - 비밀값, .env, 실제 개인정보, 협력 학원의 실제 문제·해설로 보이는 내용 (D-010).
+        - 테스트 파일은 일부러 뺐다. 테스트가 없다고 적지 않는다.
+    - path: "src/main/**"
       instructions: |
-        - 답을 내기 전 응답에 정답·해설이 있는 곳.
-        - 로그인한 계정의 소유를 확인하지 않고 id로 조회하는 곳. 남의 자원에 403을 주는 곳(404여야 함).
-        - 관리자 API에 역할 검사가 없는 곳, 관리자 응답에 개인별 풀이가 있는 곳.
-        - 다른 도메인의 Entity·Repository 직접 사용 (공개 UseCase와 이벤트만 허용).
-        - 첫 풀이를 덮어쓰는 UPDATE, LocalDateTime.now()·Instant.now() 직접 호출.
-        - 로그에 세션·비밀번호·이름·이메일·문제 본문.
+        - 답을 내기 전 응답에 정답·해설·해석·유형이 있는 곳. 복습과 어휘 테스트도 같다.
+        - 로그인한 계정의 것인지 확인하지 않고 id로 조회하는 곳. 남의 자원에 403을 주는 곳(404여야 한다).
+        - 관리자 API에 역할 검사가 없는 곳. 콘텐츠 관리자와 운영 관리자가 서로의 API를 쓸 수 있는 곳. 관리자 응답에 학습자 한 명의 풀이가 있는 곳.
+        - 다른 도메인의 Entity나 Repository를 직접 쓰는 곳 (공개한 UseCase와 이벤트만 쓴다).
+        - 첫 풀이를 덮어쓰는 곳. 같은 요청이 두 번 오면 두 번 저장되는 곳.
+        - now()를 직접 부르는 곳 (주입한 Clock만 쓴다).
+        - 로그에 세션, 비밀번호, 인증번호, 이름, 이메일, 간편 로그인 회사가 준 고유 번호, 문제 본문, 정답이 남는 곳.
     - path: "src/main/resources/db/migration/**"
       instructions: |
-        머지된 파일을 고치지 않았는가 (새 V번호만). 개인정보 칸이 데이터 인벤토리(개발규칙 5장)에 있는가.
+        main에 이미 있는 파일을 고치지 않았는가 (새 V번호만 더한다). 개인정보 칸이 데이터 인벤토리(개발규칙 5장)에 있는가.
+    - path: "deploy/**"
+      instructions: |
+        공개된 Actions 로그에 AWS 계정이나 서버의 번호, 비밀값이 나오는 곳. 비밀값 파일을 남이 읽을 수 있거나 지우지 않는 곳. 실패했는데 성공으로 끝나는 곳.
     - path: ".github/**"
       instructions: |
         검사가 약해지지 않았는가 (write-all, pull_request_target, 필수 job 이름 변경, 실패를 무시하는 || true).
+knowledge_base:
+  code_guidelines:
+    filePatterns:        # 규칙의 원본. applyTo를 빼면 파일 이름이 적힌 규칙만 읽는다
+      - files: "Crewdy-docs:docs/05-convention/개발규칙.md,Crewdy-docs:docs/05-convention/코드컨벤션_BE.md"
+        applyTo: "src/main/**"
