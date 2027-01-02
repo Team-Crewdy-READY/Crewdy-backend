@@ -7,6 +7,14 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/toeic}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+  jackson:   # 형식이 다른 값을 바꿔 읽지 않고 400으로 거절한다. 켜 두면 700.9가 700이 되고 빈 글자가 null이 된다
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true   # 끄면 {"choice":1}이 B가 된다
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
   jpa:
     open-in-view: false
     hibernate:

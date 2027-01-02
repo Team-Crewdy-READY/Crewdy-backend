@@ -2,6 +2,7 @@ package com.ready.toeic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ready.toeic.account.application.service.PasswordHasher;
 import com.ready.toeic.global.security.CurrentRole;
 import com.ready.toeic.global.security.LoginSession;
 import com.ready.toeic.global.security.Role;
@@ -23,9 +24,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Stream;
+import java.util.stream.IntStream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,7 +40,6 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
@@ -48,6 +47,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -56,7 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.testcontainers.mysql.MySQLContainer;
 
-/** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인 API가 생기면(#171) 아래의 가짜 API를 지우고 그것을 쓴다. */
+/** 진짜 Tomcat에서 쿠키, 세션, IP를 본다. 로그인, 로그아웃, 내 정보는 진짜 API를 쓴다. */
 @Import({TestcontainersConfiguration.class, LoginSessionDbTest.Api.class})
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {"management.server.port=0", "spring.servlet.multipart.max-file-size=1KB"})
 @ExtendWith(OutputCaptureExtension.class)
@@ -70,7 +70,7 @@ class LoginSessionDbTest {
     @MockitoBean
     Clock clock;
 
-    @MockitoBean
+    @MockitoSpyBean
     CurrentRole currentRole;
 
     final HttpClient client = HttpClient.newHttpClient();
@@ -86,12 +86,20 @@ class LoginSessionDbTest {
     MySQLContainer mysql;
 
     @Autowired
+    PasswordHasher passwords;
+
+    /** 지금 로그인하는 계정 */
+    long accountId;
+    String email;
+
+    @Autowired
     MeterRegistry metrics;
 
     @BeforeEach
     void setUp() {
         Mockito.when(clock.instant()).thenReturn(NOW);
-        loginSession.endAll(12);
+        jdbc.update("DELETE FROM SPRING_SESSION");
+        newAccount("LEARNER");
     }
 
     @Test
@@ -99,13 +107,13 @@ class LoginSessionDbTest {
     void 다시_켜도_로그인이_이어진다() throws Exception {
         Mockito.when(clock.instant()).thenReturn(Instant.now());   // 다시 켠 앱은 진짜 시계를 쓴다
         device();
-        assertThat(jdbc.queryForList("SELECT PRINCIPAL_NAME FROM SPRING_SESSION", String.class)).containsOnly("12");
+        assertThat(jdbc.queryForList("SELECT PRINCIPAL_NAME FROM SPRING_SESSION", String.class)).containsOnly(Long.toString(accountId));
 
         try (var restarted = new SpringApplicationBuilder(RestartedApp.class).run("--server.port=0", "--management.server.port=0",
                 "--spring.datasource.url=" + mysql.getJdbcUrl(), "--spring.datasource.username=" + mysql.getUsername(),
                 "--spring.datasource.password=" + mysql.getPassword())) {
             port = restarted.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
-            assertThat(send("GET", "/api/me").body()).isEqualTo("12");
+            assertThat(send("GET", "/api/me").body()).startsWith("{\"accountId\":" + accountId + ",");
         }
     }
 
@@ -144,18 +152,18 @@ class LoginSessionDbTest {
         // 곧 끝날 기기가 가장 최근에 쓴 기기다. 하루 남았으므로 하루 뒤까지만 남긴다
         at(NOW.plus(Duration.ofDays(89)));
         assertThat(status(ended)).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class))
+        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?", Integer.class, accountId))
                 .isEqualTo(86401);
         // 저절로 보낸 요청은 남은 시간을 줄이지도 않는다
         at(NOW.plus(Duration.ofDays(89)).plusSeconds(43200));
         assertThat(send("GET", "/api/me", "", "X-Background", "true").statusCode()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class))
+        assertThat(jdbc.queryForObject("SELECT MIN(MAX_INACTIVE_INTERVAL) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?", Integer.class, accountId))
                 .isEqualTo(86401);
 
         at(NOW.plus(Duration.ofDays(90)));
         devices.add(device());
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?", Integer.class, accountId)).isEqualTo(5);
         assertThat(devices.stream().map(this::status)).containsOnly(200);
         assertThat(status(ended)).isEqualTo(401);
     }
@@ -163,13 +171,14 @@ class LoginSessionDbTest {
     @Test
     @DisplayName("[D-098] 같은 계정으로 동시에 로그인해도 세션은 5개다")
     void 동시에_로그인해도_다섯_개다() {
-        Mockito.when(currentRole.find(12)).thenReturn(Optional.of(Role.LEARNER));
         for (int round = 0; round < 5; round++) {
-            HttpRequest login = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/login?role=LEARNER"))
-                    .header("Cookie", "XSRF-TOKEN=t").header("X-XSRF-TOKEN", "t").POST(HttpRequest.BodyPublishers.noBody()).build();
-            List<CompletableFuture<HttpResponse<Void>>> logins = Stream.generate(() -> client.sendAsync(login, HttpResponse.BodyHandlers.discarding())).limit(8).toList();
+            // 기기마다 IP가 다르다. 같으면 동시에 확인 중인 것도 세어 5번을 넘은 요청이 429가 된다
+            List<CompletableFuture<HttpResponse<Void>>> logins = IntStream.range(0, 8).mapToObj(i -> client.sendAsync(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/login"))
+                            .headers("Cookie", "XSRF-TOKEN=t", "X-XSRF-TOKEN", "t", "Content-Type", "application/json", "X-Forwarded-For", "203.0.113." + i)
+                            .POST(HttpRequest.BodyPublishers.ofString(credentials())).build(), HttpResponse.BodyHandlers.discarding())).toList();
             assertThat(logins.stream().map(l -> l.join().statusCode())).containsOnly(200);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = '12'", Integer.class)).isEqualTo(5);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?", Integer.class, accountId)).isEqualTo(5);
         }
     }
 
@@ -200,9 +209,9 @@ class LoginSessionDbTest {
     @DisplayName("[D-098] 계정의 세션을 모두 끊으면 모든 기기가 401이고 다른 계정은 그대로다")
     void 모든_기기를_끊는다() throws Exception {
         List<Map<String, String>> devices = List.of(device(), device());
-        loginSession.endAll(1);
+        loginSession.endAll(accountId + 1);
         assertThat(devices.stream().map(this::status)).containsOnly(200);
-        loginSession.endAll(12);
+        loginSession.endAll(accountId);
         assertThat(devices.stream().map(this::status)).containsOnly(401);
     }
 
@@ -223,11 +232,11 @@ class LoginSessionDbTest {
         Mockito.when(clock.instant()).thenReturn(now);
     }
 
-    /** 새 기기로 로그인하고 그 기기의 쿠키를 준다 */
+    /** 같은 계정으로 새 기기에서 로그인하고 그 기기의 쿠키를 준다 */
     private Map<String, String> device() throws Exception {
         cookies = new HashMap<>();
         send("GET", "/api/me");
-        login("LEARNER");
+        login();
         return cookies;
     }
 
@@ -254,7 +263,7 @@ class LoginSessionDbTest {
         assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(firstToken);
         assertThat(again.headers().allValues("Set-Cookie")).filteredOn(c -> c.startsWith("SESSION")).singleElement().asString()
                 .contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=7776000");
-        assertThat(send("GET", "/api/me").body()).isEqualTo("12");
+        assertThat(send("GET", "/api/me").body()).startsWith("{\"accountId\":" + accountId + ",");
 
         cookies.put("SESSION", firstSession);
         assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
@@ -268,12 +277,22 @@ class LoginSessionDbTest {
         String session = cookies.get("SESSION");
         String token = cookies.get("XSRF-TOKEN");
 
-        assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(200);
+        assertThat(send("POST", "/api/auth/logout").statusCode()).isEqualTo(204);
         assertThat(cookies.get("XSRF-TOKEN")).isNotEqualTo(token);
 
         cookies.put("SESSION", session);
         assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
         assertThat(login("LEARNER").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("[D-098] 로그아웃은 그 기기만 한다")
+    void 다른_기기는_이어진다() throws Exception {
+        Map<String, String> phone = device();
+        Map<String, String> computer = new HashMap<>(device());
+        send("POST", "/api/auth/logout");
+        assertThat(status(computer)).isEqualTo(401);
+        assertThat(status(phone)).isEqualTo(200);
     }
 
     @Test
@@ -302,12 +321,12 @@ class LoginSessionDbTest {
     @Test
     @DisplayName("[API 1-8] 역할이 바뀌거나 계정이 없어지면 다음 요청은 401이다")
     void 역할은_지금_값을_본다() throws Exception {
-        for (Optional<Role> now : List.of(Optional.of(Role.LEARNER), Optional.<Role>empty())) {
+        for (String change : List.of("UPDATE account SET role = 'LEARNER' WHERE id = ?", "DELETE FROM account WHERE id = ?")) {
             cookies.clear();
             send("GET", "/api/me");
             login("CONTENT_ADMIN");
             assertThat(send("GET", "/api/me").statusCode()).isEqualTo(200);
-            Mockito.when(currentRole.find(12)).thenReturn(now);
+            jdbc.update(change, accountId);
             assertThat(send("GET", "/api/me").statusCode()).isEqualTo(401);
         }
     }
@@ -317,7 +336,7 @@ class LoginSessionDbTest {
     void 역할을_확인하지_못하면_500이다(CapturedOutput output) throws Exception {
         send("GET", "/api/me");
         login("LEARNER");
-        Mockito.when(currentRole.find(12)).thenThrow(new DataAccessResourceFailureException("query", new SQLException("secret-detail", "08S01", 0)));
+        Mockito.doThrow(new DataAccessResourceFailureException("query", new SQLException("secret-detail", "08S01", 0))).when(currentRole).find(accountId);
         HttpResponse<String> response = send("GET", "/api/me");
         assertThat(response.statusCode()).isEqualTo(500);
         assertThat(response.body()).isEqualTo("{\"code\":\"INTERNAL_ERROR\",\"message\":\"잠시 뒤 다시 시도해 주세요.\",\"fields\":[]}");
@@ -339,9 +358,11 @@ class LoginSessionDbTest {
     @DisplayName("[D-098] 쓰지 않으면 학습자는 14일, 관리자는 2시간 뒤에 끝나게 정한다")
     void 쓰지_않는_시간을_정한다() throws Exception {
         send("GET", "/api/me");
-        assertThat(login("LEARNER").body()).isEqualTo("1209600");
-        assertThat(login("CONTENT_ADMIN").body()).isEqualTo("7200");
-        assertThat(login("OPS_ADMIN").body()).isEqualTo("7200");
+        for (Map.Entry<String, Integer> idle : Map.of("LEARNER", 1209600, "CONTENT_ADMIN", 7200, "OPS_ADMIN", 7200).entrySet()) {
+            login(idle.getKey());
+            assertThat(jdbc.queryForObject("SELECT MAX_INACTIVE_INTERVAL FROM SPRING_SESSION WHERE PRINCIPAL_NAME = ?", Integer.class, accountId))
+                    .isEqualTo(idle.getValue());
+        }
     }
 
     @Test
@@ -358,6 +379,21 @@ class LoginSessionDbTest {
         login("LEARNER");
         // 지어낸 값, CloudFront가 붙인 사용자 주소, ALB가 붙인 CloudFront의 VPC 안 주소
         assertThat(send("GET", "/api/me/plan", "", "X-Forwarded-For", "198.51.100.1, 203.0.113.9, 10.0.0.5").body()).isEqualTo("203.0.113.9");
+    }
+
+    @Test
+    @DisplayName("[개발규칙 5장] IP를 지어내 바꿔도 로그인 제한을 피할 수 없고, 진짜 IP가 다르면 따로 센다")
+    void 지어낸_IP로_제한을_피할_수_없다() throws Exception {
+        send("GET", "/api/me");
+        String wrong = credentials().replace("made-up-password", "wrong");
+        for (int i = 1; i <= 5; i++) {
+            assertThat(loginFrom("198.51.100." + i + ", 203.0.113.9, 10.0.0.5", wrong)).isEqualTo(i < 5 ? 401 : 429);
+        }
+        assertThat(loginFrom("198.51.100.1, 203.0.113.10, 10.0.0.5", credentials())).isEqualTo(200);
+    }
+
+    private int loginFrom(String forwardedFor, String body) throws Exception {
+        return send("POST", "/api/auth/login", body, "Content-Type", "application/json", "X-Forwarded-For", forwardedFor).statusCode();
     }
 
     @Test
@@ -423,9 +459,23 @@ class LoginSessionDbTest {
         assertThat(send("GET", "/swagger-ui/index.html").statusCode()).isEqualTo(200);
     }
 
+    private void newAccount(String role) {
+        email = TestRows.unique() + "@example.com";
+        accountId = new TestRows(jdbc).account(email, passwords.hash("made-up-password"), role);
+    }
+
+    /** 그 역할의 계정을 새로 만들어 로그인한다 */
     private HttpResponse<String> login(String role) throws Exception {
-        Mockito.when(currentRole.find(12)).thenReturn(Optional.of(Role.valueOf(role)));
-        return send("POST", "/api/auth/login?role=" + role);
+        newAccount(role);
+        return login();
+    }
+
+    private HttpResponse<String> login() throws Exception {
+        return send("POST", "/api/auth/login", credentials(), "Content-Type", "application/json");
+    }
+
+    private String credentials() {
+        return "{\"email\":\"%s\",\"password\":\"made-up-password\"}".formatted(email);
     }
 
     private HttpResponse<String> send(String method, String path) throws Exception {
@@ -457,16 +507,10 @@ class LoginSessionDbTest {
         return String.join("; ", cookies.entrySet().stream().map(c -> c.getKey() + "=" + c.getValue()).toList());
     }
 
-    /** 같은 DB로 다시 켠 앱. 다른 테스트의 가짜 API와 설정이 섞이지 않게 공통 코드만 찾는다 */
+    /** 같은 DB로 다시 켠 앱. 다른 테스트의 가짜 API와 설정이 섞이지 않게 공통 코드와 계정만 찾는다 */
     @EnableAutoConfiguration
-    @ComponentScan(basePackages = "com.ready.toeic.global", excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX, pattern = ".*Test(\\$.*|Config)?"))
-    @Import(Api.class)
+    @ComponentScan(basePackages = {"com.ready.toeic.global", "com.ready.toeic.account"}, excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX, pattern = ".*Test(\\$.*|Config)?"))
     static class RestartedApp {
-
-        @Bean
-        CurrentRole currentRole() {
-            return accountId -> Optional.of(Role.LEARNER);
-        }
     }
 
     @RestController
@@ -478,30 +522,14 @@ class LoginSessionDbTest {
             this.loginSession = loginSession;
         }
 
-        @PostMapping("/api/auth/login")
-        int login(@RequestParam Role role, HttpServletRequest request, HttpServletResponse response) {
-            loginSession.start(12, role, request, response);
-            return request.getSession().getMaxInactiveInterval();
-        }
-
         @PostMapping("/api/admin/words/import")
         void upload(@RequestParam MultipartFile file) {
-        }
-
-        @PostMapping("/api/auth/logout")
-        void logout(HttpServletRequest request, HttpServletResponse response) {
-            loginSession.end(request, response);
         }
 
         @PutMapping("/api/me/password")
         void changePassword(@AuthenticationPrincipal Long accountId, HttpServletRequest request, HttpServletResponse response) {
             loginSession.endAll(accountId);
             loginSession.start(accountId, Role.LEARNER, request, response);
-        }
-
-        @GetMapping("/api/me")
-        String me(@AuthenticationPrincipal Long accountId) {
-            return accountId.toString();
         }
 
         /** 받지 않으면 다 쓸 수 없는 크기다 (17MB) */
