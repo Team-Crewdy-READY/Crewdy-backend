@@ -29,4 +29,16 @@ class AsyncLogConfigTest {
         assertThat(seen).containsExactly("request-1");
         assertThat(MDC.get("requestId")).isNull();
     }
+
+    @Test
+    @DisplayName("[아키텍처 5장] 작업이 다른 요청의 스레드에서 돌아도 그 요청의 번호는 그대로다")
+    void 원래_번호를_돌려놓는다() {
+        MDC.put("requestId", "request-1");
+        Runnable task = new AsyncLogConfig().mdcTaskDecorator().decorate(() -> { });
+        MDC.put("requestId", "request-2");
+
+        task.run();
+
+        assertThat(MDC.get("requestId")).isEqualTo("request-2");
+    }
 }

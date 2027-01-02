@@ -46,9 +46,15 @@ class LokiLogTest {
         List<JsonNode> logs = new ArrayList<>();
         for (String body : received) {
             for (JsonNode stream : JSON.readTree(body).get("streams")) {
-                assertThat(stream.get("stream").propertyNames()).containsExactlyInAnyOrder("app", "instance", "level");
-                assertThat(stream.get("stream").get("app").asString()).isEqualTo("toeic");
-                stream.get("values").forEach(line -> logs.add(JSON.readTree(line.get(1).asString())));
+                JsonNode labels = stream.get("stream");
+                assertThat(labels.propertyNames()).containsExactlyInAnyOrder("app", "instance", "level");
+                assertThat(labels.get("app").asString()).isEqualTo("toeic");
+                assertThat(labels.get("instance").asString()).isNotBlank().isNotEqualTo("toeic");
+                for (JsonNode line : stream.get("values")) {
+                    JsonNode log = JSON.readTree(line.get(1).asString());
+                    assertThat(labels.get("level").asString()).isEqualTo(log.get("level").asString());
+                    logs.add(log);
+                }
             }
         }
 
@@ -58,7 +64,9 @@ class LokiLogTest {
         assertThat(event.get("requestId").asString()).isEqualTo("request-1");
         assertThat(event.get("accountId").asString()).isEqualTo("12");
 
-        assertThat(find(logs, "비동기 작업").get("requestId").asString()).isEqualTo("request-1");
+        JsonNode async = find(logs, "비동기 작업");
+        assertThat(async.get("requestId").asString()).isEqualTo("request-1");
+        assertThat(async.get("thread_name").asString()).isNotEqualTo(event.get("thread_name").asString());
         assertThat(find(logs, "다음 작업").has("requestId")).isFalse();
 
         // 줄바꿈을 넣어도 한 줄이다
@@ -66,7 +74,7 @@ class LokiLogTest {
         assertThat(logs).noneMatch(l -> l.get("message").asString().equals("지어낸 줄"));
 
         assertThat(find(logs, "처리하지 못한 오류").get("stack_trace").asString())
-                .contains("java.lang.IllegalStateException", "Caused by: java.lang.IllegalArgumentException", "LokiLogApp.main");
+                .contains("java.lang.IllegalStateException", "Caused by: java.lang.IllegalArgumentException", "LokiLogApp.failure", "LokiLogApp.main");
         assertThat(String.join("", received)).doesNotContain("learner@example.com", "정답은 B");
     }
 
@@ -85,9 +93,11 @@ class LokiLogTest {
     @Test
     @DisplayName("[개발규칙 5장] 서버의 콘솔에는 예외의 글과 문장의 줄바꿈이 없고, LOKI_URL이 비어 있으면 보내지 않는다")
     void 서버의_콘솔에는_예외의_글이_없다() throws Exception {
-        assertThat(run("LOKI_URL=", "spring.profiles.active=prod"))
-                .contains("java.lang.IllegalStateException", "LokiLogApp.main", "[request-1 12]", "첫 줄 {\"message\"")
-                .doesNotContain("learner@example.com", "정답은 B", "Loki4j", "Error while sending");
+        for (String profile : List.of("demo", "prod")) {
+            assertThat(run("LOKI_URL=", "spring.profiles.active=" + profile)).as(profile)
+                    .contains("java.lang.IllegalStateException", "LokiLogApp.main", "[request-1 12]", "첫 줄 {\"message\"")
+                    .doesNotContain("learner@example.com", "정답은 B", "Loki4j", "Error while sending");
+        }
         assertThat(run("LOKI_URL=")).contains("정답은 B");
     }
 

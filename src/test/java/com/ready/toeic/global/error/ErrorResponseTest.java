@@ -14,9 +14,12 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import java.io.IOException;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import org.apache.catalina.connector.ClientAbortException;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +31,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -76,6 +80,12 @@ class ErrorResponseTest {
     }
 
     @Test
+    @DisplayName("[API 1-6] Tomcat이 읽지 못한 요청은 Tomcat이 정한 상태로 답한다")
+    void 읽지_못한_요청의_상태를_지킨다() throws Exception {
+        expect(get("/api/answers/413"), 413, body("FILE_TOO_LARGE", "파일이 너무 커요."));
+    }
+
+    @Test
     @DisplayName("[D-089] BaseException을 상속한 예외는 자기 코드로 나가고 ERROR 로그를 남기지 않는다")
     void 기능의_예외를_응답한다(CapturedOutput output) throws Exception {
         expect(get("/api/answers/409"), 409, body("ALREADY_ANSWERED", "이미 답을 낸 문제예요."));
@@ -110,7 +120,10 @@ class ErrorResponseTest {
     @DisplayName("[개발규칙 5장] DB 오류의 글에 든 이메일은 로그에 남지 않는다")
     void DB_오류의_글은_로그에_없다(CapturedOutput output) throws Exception {
         expect(get("/api/answers/1062"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
-        assertThat(output).contains("SQLState 23000", "오류 번호 1062", "ErrorResponseTest$Api.answer").doesNotContain("learner@example.com");
+        assertThat(output).contains("ErrorResponseTest$Api.answer").doesNotContain("learner@example.com");
+        // 서버의 로그에는 예외의 글이 없어 이 한 줄에만 남는다
+        assertThat(output.getOut().lines().filter(l -> l.contains("ERROR")).toList()).singleElement().asString()
+                .contains("SQLState 23000", "오류 번호 1062");
     }
 
     @Test
@@ -127,6 +140,16 @@ class ErrorResponseTest {
         expect(get("/api/answers/409").accept(MediaType.TEXT_HTML), 409, body("ALREADY_ANSWERED", "이미 답을 낸 문제예요."));
         mvc.perform(get("/api/answers/409").accept(MediaType.TEXT_HTML)).andExpect(status().isUnauthorized())
                 .andExpect(content().json(body("UNAUTHENTICATED", "다시 로그인해 주세요."), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 응답을 쓰지 못한 것은 우리 오류다. 상대가 끊었을 때만 넘긴다")
+    void 쓰지_못한_응답은_서버_오류다(CapturedOutput output) throws Exception {
+        assertThat(new GlobalExceptionHandler().handle(new ClientAbortException(new IOException("Broken pipe")))).isNull();
+        assertThat(output).doesNotContain("ERROR");
+
+        expect(get("/api/answers/507"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
+        assertThat(output).contains("ERROR", "HttpMessageNotWritableException");
     }
 
     @Test
@@ -200,7 +223,9 @@ class ErrorResponseTest {
         void answer(@PathVariable long answerId) {
             switch ((int) answerId) {
                 case 409 -> throw new AlreadyAnsweredException();
+                case 413 -> throw new InvalidParameterException("The request was too large", 413);
                 case 429 -> throw new TooManyAttemptsException(Duration.ofMillis(41_001));
+                case 507 -> throw new HttpMessageNotWritableException("Could not write JSON", new IOException("Broken pipe"));   // 우리가 부른 서버와 끊겨도 글이 같다
                 case 1062 -> throw new DuplicateKeyException("insert", new SQLException("Duplicate entry 'learner@example.com'", "23000", 1062));
                 default -> throw new IllegalStateException("select secret from account");
             }

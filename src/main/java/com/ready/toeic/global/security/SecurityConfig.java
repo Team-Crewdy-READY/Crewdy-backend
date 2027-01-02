@@ -94,12 +94,11 @@ class SecurityConfig {
                 // 두 필터는 Bean으로 만들지 않는다. Bean이면 Spring Boot가 보안 필터 밖에도 한 번 더 건다
                 .addFilterBefore((request, response, chain) -> {
                     try {
-                        loginSession.endIfStale((HttpServletRequest) request);
-                    } catch (RuntimeException e) {   // 역할을 확인하지 못하면 통과시키지 않는다
+                        loginSession.endIfStale((HttpServletRequest) request);   // 역할을 확인하지 못하면 통과시키지 않는다
+                        chain.doFilter(request, response);
+                    } catch (RuntimeException e) {   // 밖으로 나가면 400으로 답해도 메트릭은 5xx로 센다
                         errors.resolveException((HttpServletRequest) request, (HttpServletResponse) response, null, e);
-                        return;
                     }
-                    chain.doFilter(request, response);
                 }, SecurityContextHolderFilter.class)
                 .addFilterBefore((request, response, chain) -> {
                     putAccountId();
