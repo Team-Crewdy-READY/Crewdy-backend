@@ -45,8 +45,8 @@ class SeedDbTest {
 
     @AfterEach
     void 넣은_것을_지운다() throws Exception {
-        // 다른 테스트에 남지 않게 모두 비운다
-        List<String> tables = strings(TABLES);
+        // 다른 테스트에 남지 않게 비운다. 유형과 묶음은 마이그레이션이 넣고 가짜 데이터도 같은 값을 넣으므로 남긴다 (docs#172)
+        List<String> tables = strings(TABLES + " AND table_name NOT IN ('type_group', 'question_type')");
         withOwnConnection(connection -> {
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SET FOREIGN_KEY_CHECKS = 0");
