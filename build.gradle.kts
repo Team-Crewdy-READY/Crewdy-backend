@@ -45,6 +45,11 @@ tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
 }
 
+// 개발 PC에서만 쓴다. 인증번호를 콘솔에 보인다. 서버의 이미지는 프로필을 적지 않으면 보이지 않는다
+tasks.bootRun {
+    environment("SPRING_PROFILES_ACTIVE", System.getenv("SPRING_PROFILES_ACTIVE") ?: "local")
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
     environment("LOKI_URL", "")   // 개발 PC의 .env에 있어도 테스트의 로그는 보내지 않는다

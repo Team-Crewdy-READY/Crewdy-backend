@@ -62,7 +62,7 @@ class LoginServiceTest {
             assertThatThrownBy(() -> logins.login(EMAIL, "right", IP)).isInstanceOf(DataAccessResourceFailureException.class);
         }
         Mockito.doReturn(Optional.of(account)).when(accounts).findByEmail(EMAIL);
-        assertThat(logins.login(EMAIL, "right", IP)).isEqualTo(12);
+        assertThat(logins.login(EMAIL, "right", IP).accountId()).isEqualTo(12);
     }
 
     @Test
@@ -74,7 +74,7 @@ class LoginServiceTest {
                 assertThatThrownBy(() -> logins.login(EMAIL, "right", IP)).isInstanceOf(TooManyAttemptsException.class);
             }
         }
-        assertThat(logins.login(EMAIL, "right", IP)).isEqualTo(12);
+        assertThat(logins.login(EMAIL, "right", IP).accountId()).isEqualTo(12);
     }
 
     @Test

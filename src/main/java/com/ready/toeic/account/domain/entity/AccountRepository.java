@@ -17,6 +17,9 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     @Query("select a.role from Account a where a.id = :id")
     Optional<Role> findRole(long id);
 
+    @Query("select a.passwordHash from Account a where a.id = :id")
+    Optional<String> findPasswordHash(long id);
+
     /** 목표, 동의, 세트 열기, 탈퇴가 서로 기다리게 계정 행을 잠근다 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.id = :id")
@@ -29,4 +32,8 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
             update Account a set a.lastActiveOn = :today, a.deletionNotifiedAt = null
             where a.id = :id and (a.lastActiveOn is null or a.lastActiveOn < :today)""")
     void markActive(long id, LocalDate today);
+
+    @Modifying
+    @Query("update Account a set a.passwordHash = :passwordHash where a.id = :id")
+    void changePassword(long id, String passwordHash);
 }

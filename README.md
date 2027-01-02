@@ -19,6 +19,8 @@ docker compose up -d --wait
 | `localhost:8080/swagger-ui.html` | API 명세 화면. 운영(`SPRING_PROFILES_ACTIVE=prod`)에서는 꺼진다 |
 | `localhost:8081/actuator/health`, `/actuator/prometheus` | 상태와 메트릭. 바깥에 열지 않는다 |
 
+`./gradlew bootRun`은 프로필을 적지 않으면 `local`로 켠다. **`local`에서는 메일을 보내지 않고 인증번호를 콘솔에 보인다.** IDE로 켤 때는 `SPRING_PROFILES_ACTIVE=local`을 직접 넣는다. `.env`에 적은 프로필은 쓰이지 않는다. 다른 프로필에서는 보내지 않고 경고만 남긴다 (실제 발송은 docs#180).
+
 올리기 전에 `./gradlew build`를 돌린다. 테스트는 실제 MySQL을 Docker로 켜서 한다.
 
 ## 로그
@@ -102,4 +104,4 @@ docker compose exec mysql sh -c "cd /seed && sh seed.sh"
 
 ## 아직 없는 것
 
-로그인 API는 M1 이슈에서 만든다. **로그인이 들어오기 전에는 바깥에 배포하지 않는다.**
+실제 메일 발송은 docs#180에서 만든다. **그 전에는 서버에서 가입하거나 비밀번호를 다시 정할 수 없다.**

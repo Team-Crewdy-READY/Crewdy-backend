@@ -40,6 +40,17 @@ public class Account {
     protected Account() {
     }
 
+    /** 이메일로 가입한 학습자. 관리자는 가입으로 만들 수 없다 (D-025) */
+    public Account(String email, String passwordHash, String name, String consentVersion, Instant now) {
+        this.email = email;
+        this.passwordHash = passwordHash;
+        this.name = name;
+        this.role = Role.LEARNER;
+        this.consentedAt = now;
+        this.consentVersion = consentVersion;
+        this.createdAt = now;
+    }
+
     /** 본인이 시작한 활동을 한 날. 다시 썼으므로 삭제를 알린 시각을 비운다 (D01 자동 삭제) */
     public void markActive(LocalDate today) {
         lastActiveOn = today;

@@ -12,6 +12,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class ConsentService {
 
+    public static final String OUTDATED = "동의 내용이 바뀌었어요. 다시 확인해 주세요.";
+
     private final Consent current;
 
     ConsentService(JsonMapper json) throws IOException {
@@ -26,8 +28,13 @@ public class ConsentService {
 
     /** 읽은 글이 지금 글이 아니면 400 */
     void requireCurrent(String version) {
-        if (!current.version().equals(version)) {
-            throw AccountException.invalid(List.of(new ErrorBody.Field("consentVersion", "동의 내용이 바뀌었어요. 다시 확인해 주세요.")));
+        List<ErrorBody.Field> wrong = problems(version);
+        if (!wrong.isEmpty()) {
+            throw AccountException.invalid(wrong);
         }
+    }
+
+    List<ErrorBody.Field> problems(String version) {
+        return current.version().equals(version) ? List.of() : List.of(new ErrorBody.Field("consentVersion", OUTDATED));
     }
 }
