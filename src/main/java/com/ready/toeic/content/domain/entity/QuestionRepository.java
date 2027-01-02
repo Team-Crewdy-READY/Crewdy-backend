@@ -13,6 +13,9 @@ public interface QuestionRepository extends JpaRepository<Question, Long> {
             where q.status = PUBLISHED and q.typeId in :typeIds and (:level is null or q.difficulty = :level)""")
     List<Candidate> findCandidates(Collection<Long> typeIds, Integer level);
 
+    @Query("select q.questionNo from Question q where q.questionNo in :questionNos")
+    List<String> findExistingNos(Collection<String> questionNos);
+
     @Query("select q from Question q left join fetch q.choices where q.id in :ids")
     List<Question> findWithChoices(Collection<Long> ids);
 

@@ -1,10 +1,15 @@
 package com.ready.toeic.global.error;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.catalina.connector.ClientAbortException;
+import org.apache.coyote.BadRequestException;
 import org.apache.tomcat.util.http.InvalidParameterException;
+import org.apache.tomcat.util.http.fileupload.FileUploadException;
+import org.apache.tomcat.util.http.fileupload.MultipartStream.IllegalBoundaryException;
+import org.apache.tomcat.util.http.fileupload.MultipartStream.MalformedStreamException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -23,6 +28,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import tools.jackson.core.JacksonException;
 
 /** 모든 오류를 여기서 응답한다. 보안 필터의 401과 403도 이리로 보낸다 (SecurityConfig). */
@@ -65,6 +72,20 @@ class GlobalExceptionHandler {
     @ExceptionHandler
     ResponseEntity<ErrorBody> handle(MissingServletRequestParameterException e) {
         return invalid(List.of(new ErrorBody.Field(e.getParameterName(), "꼭 필요한 값이에요.")));
+    }
+
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MissingServletRequestPartException e) {
+        return invalid(List.of(new ErrorBody.Field(e.getRequestPartName(), "꼭 필요한 값이에요.")));
+    }
+
+    /** 올리다가 끊겼거나 형식이 깨진 파일은 400, 너무 큰 파일은 Spring이 정한 413, 디스크가 차서 저장하지 못한 것은 우리 오류다 */
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(MultipartException e) {
+        if (e instanceof ErrorResponse spring) {
+            return respond(spring.getStatusCode().value(), spring.getHeaders());
+        }
+        return isServerFault(e) ? handle((Exception) e) : invalid(List.of());
     }
 
     @ExceptionHandler
@@ -113,6 +134,19 @@ class GlobalExceptionHandler {
 
     private static ResponseEntity<ErrorBody> invalid(List<ErrorBody.Field> fields) {
         return respond(CommonErrorCode.INVALID_INPUT, CommonErrorCode.INVALID_INPUT.status(), HttpHeaders.EMPTY, fields);
+    }
+
+    /** 끊긴 연결은 맨 끝 원인이 그냥 IOException이라, 그것을 감싼 BadRequestException(ClientAbortException의 부모)을 찾는다 */
+    private static boolean isServerFault(MultipartException e) {
+        Throwable root = e;
+        while (root.getCause() != null) {
+            root = root.getCause();
+            if (root instanceof BadRequestException) {
+                return false;
+            }
+        }
+        return root instanceof IOException && !(root instanceof FileUploadException || root instanceof MalformedStreamException
+                || root instanceof IllegalBoundaryException);
     }
 
     /** DB 오류의 글에는 저장하려던 이메일 같은 값이 들어 있다 (예: Duplicate entry). 종류와 위치만 남긴다 */

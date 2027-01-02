@@ -15,11 +15,16 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
 import org.apache.catalina.connector.ClientAbortException;
+import org.apache.coyote.BadRequestException;
 import org.apache.tomcat.util.http.InvalidParameterException;
+import org.apache.tomcat.util.http.fileupload.FileUploadException;
+import org.apache.tomcat.util.http.fileupload.MultipartStream.IllegalBoundaryException;
+import org.apache.tomcat.util.http.fileupload.MultipartStream.MalformedStreamException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartException;
 
 /** 상태마다 오류 응답의 모양이 같은지 본다. 권한표에 있는 학습자 주소를 빌려 쓴다. */
 @WebMvcTest(controllers = ErrorResponseTest.Api.class)
@@ -114,6 +120,27 @@ class ErrorResponseTest {
         String id = expect(get("/api/answers/500"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
         assertThat(output.getOut().lines().filter(l -> l.contains("ERROR")).toList()).singleElement().asString()
                 .contains(id, "12]", "java.lang.IllegalStateException").doesNotContain("select secret");
+    }
+
+    @Test
+    @DisplayName("[API 1-6] 서버가 올린 파일을 저장하지 못하면 500과 ERROR 로그다. 깨진 파일과 끊긴 연결은 400이고 로그가 없다")
+    void 올린_파일을_읽지_못한_까닭을_가른다(CapturedOutput output) {
+        IOException disk = new IOException("No space left on device");
+        for (IOException mine : List.of(new MalformedStreamException("ended"), new IllegalBoundaryException("boundary"), new FileUploadException("no boundary"),
+                new FileUploadException("ended", new MalformedStreamException("ended")), new ClientAbortException(new IOException("reset")),
+                new FileUploadException("read", new ClientAbortException(new SocketTimeoutException())), new BadRequestException("chunk"))) {
+            assertThat(uploadFailed(mine)).as(mine.toString()).isEqualTo(400);
+        }
+        assertThat(uploadFailed(null)).isEqualTo(400);
+        assertThat(output).doesNotContain("ERROR");
+
+        assertThat(uploadFailed(disk)).isEqualTo(500);
+        assertThat(uploadFailed(new FileUploadException("write", disk))).isEqualTo(500);
+        assertThat(output.getOut().lines().filter(l -> l.contains("ERROR"))).hasSize(2).allMatch(l -> l.contains("MultipartException"));
+    }
+
+    private static int uploadFailed(Throwable cause) {
+        return new GlobalExceptionHandler().handle(new MultipartException("upload", cause)).getStatusCode().value();
     }
 
     @Test

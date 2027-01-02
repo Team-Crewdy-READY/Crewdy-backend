@@ -30,6 +30,14 @@ public class QuestionChoice {
     protected QuestionChoice() {
     }
 
+    QuestionChoice(Question question, String label, String body, String wrongReason, ChoiceTrap choiceTrap) {
+        this.question = question;
+        this.label = label;
+        this.body = body;
+        this.wrongReason = wrongReason;
+        this.choiceTrap = choiceTrap;
+    }
+
     public String getLabel() {
         return label;
     }
