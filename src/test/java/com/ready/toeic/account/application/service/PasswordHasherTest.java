@@ -68,6 +68,15 @@ class PasswordHasherTest {
         }
     }
 
+    @Test
+    @DisplayName("[API 1-6] 몰려서 거절할 때 다시 하라고 알리는 시간은 3초다")
+    void 기다리는_시간은_3초다() throws Exception {
+        PasswordHasher real = new PasswordHasher();
+        real.inFlight.acquire(PasswordHasher.MAX_IN_FLIGHT);
+        assertThatThrownBy(() -> real.limited(() -> "계산함")).isInstanceOf(TooManyAttemptsException.class)
+                .hasFieldOrPropertyWithValue("retryAfter", Duration.ofSeconds(3));
+    }
+
     /** 닫을 때까지 끝나지 않는 계산을 함께 보낸다 */
     static class Busy implements AutoCloseable {
 
