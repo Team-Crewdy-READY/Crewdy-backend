@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.List;
 import org.apache.catalina.connector.ClientAbortException;
 import org.apache.coyote.BadRequestException;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.apache.tomcat.util.http.fileupload.FileUploadException;
 import org.apache.tomcat.util.http.fileupload.MultipartStream.IllegalBoundaryException;
 import org.apache.tomcat.util.http.fileupload.MultipartStream.MalformedStreamException;
@@ -35,6 +36,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -81,6 +83,12 @@ class ErrorResponseTest {
         expect(get("/api/answers").param("size", "51"), 400, size.formatted("50까지예요."));
         expect(get("/api/answers"), 400, size.formatted("꼭 필요한 값이에요."));
         expect(answer("{"), 400, body("INVALID_INPUT", "입력한 내용을 확인해 주세요."));
+    }
+
+    @Test
+    @DisplayName("[API 1-6] Tomcat이 읽지 못한 요청은 Tomcat이 정한 상태로 답한다")
+    void 읽지_못한_요청의_상태를_지킨다() throws Exception {
+        expect(get("/api/answers/413"), 413, body("FILE_TOO_LARGE", "파일이 너무 커요."));
     }
 
     @Test
@@ -162,6 +170,16 @@ class ErrorResponseTest {
     }
 
     @Test
+    @DisplayName("[API 1-6] 응답을 쓰지 못한 것은 우리 오류다. 상대가 끊었을 때만 넘긴다")
+    void 쓰지_못한_응답은_서버_오류다(CapturedOutput output) throws Exception {
+        assertThat(new GlobalExceptionHandler().handle(new ClientAbortException(new IOException("Broken pipe")))).isNull();
+        assertThat(output).doesNotContain("ERROR");
+
+        expect(get("/api/answers/507"), 500, body("INTERNAL_ERROR", "잠시 뒤 다시 시도해 주세요."));
+        assertThat(output).contains("ERROR", "HttpMessageNotWritableException");
+    }
+
+    @Test
     @DisplayName("[아키텍처 5장] 400, 401, 403, 404, 409는 ERROR 로그를 남기지 않는다")
     void 정상적인_거절은_ERROR가_아니다(CapturedOutput output) throws Exception {
         mvc.perform(answer("{").with(user("12").roles("LEARNER"))).andExpect(status().isBadRequest());
@@ -232,7 +250,9 @@ class ErrorResponseTest {
         void answer(@PathVariable long answerId) {
             switch ((int) answerId) {
                 case 409 -> throw new AlreadyAnsweredException();
+                case 413 -> throw new InvalidParameterException("The request was too large", 413);
                 case 429 -> throw new TooManyAttemptsException(Duration.ofMillis(41_001));
+                case 507 -> throw new HttpMessageNotWritableException("Could not write JSON", new IOException("Broken pipe"));   // 우리가 부른 서버와 끊겨도 글이 같다
                 case 1062 -> throw new DuplicateKeyException("insert", new SQLException("Duplicate entry 'learner@example.com'", "23000", 1062));
                 default -> throw new IllegalStateException("select secret from account");
             }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -191,6 +192,14 @@ class TypeStatsCalculatorTest {
         add(접속사, LAST_WEEK, "T".repeat(5) + "O".repeat(20));
         add(접속사, THIS_WEEK, "T".repeat(20));
         assertThat(type(stats(), 접속사).change()).isEqualTo(-100);
+    }
+
+    @Test
+    @DisplayName("[D03] 지난주의 정답률에는 지난주보다 오래된 풀이도 들어간다")
+    void 지난주보다_오래된_풀이도_센다() {
+        add(접속사, LAST_WEEK.minus(Duration.ofDays(7)), "TTTTT");
+        add(접속사, LAST_WEEK, "OOOOO");
+        assertThat(type(stats(), 접속사).change()).isZero();
     }
 
     @ParameterizedTest(name = "지난주 {0}문제, 이번 주 {1}문제 → {2}")

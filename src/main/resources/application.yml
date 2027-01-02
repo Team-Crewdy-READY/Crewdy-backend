@@ -23,6 +23,10 @@ spring:
   sql:
     init:
       mode: never
+  mvc:
+    formcontent:
+      filter:
+        enabled: false   # 폼은 받지 않는다. 켜 두면 깨진 폼 하나로 필터에서 500이 나고 그 로그에는 요청 번호도 없다
   web:
     locale: ko   # 검증 문구를 브라우저의 언어와 상관없이 우리말로 준다
     locale-resolver: fixed
