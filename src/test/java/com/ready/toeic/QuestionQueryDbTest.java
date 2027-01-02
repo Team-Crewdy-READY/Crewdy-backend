@@ -81,8 +81,9 @@ class QuestionQueryDbTest {
         choice(hidden, "B", "가짜 보기 B", "가짜 이유 B", "POS_ADV_ADJ");
         choice(hidden, "C", "가짜 보기 C", "가짜 이유 C", "LEX_SIMILAR");
         choice(hidden, "D", "가짜 보기 D", "가짜 이유 D", "LEX_CONTEXT");
+        jdbc.update("UPDATE question SET translation = '가짜 해석' WHERE id = ?", hidden);
 
-        assertThat(questions.getGradingKeys(List.of(hidden))).containsExactly(new GradingKey(hidden, 5, type, "A", "가짜 해설", null,
+        assertThat(questions.getGradingKeys(List.of(hidden))).containsExactly(new GradingKey(hidden, 5, type, "A", "가짜 해설", "가짜 해석",
                 "PARTNER", "trap-1", List.of(
                         new GradingKey.Choice("A", null, "UNKNOWN", Cause.UNKNOWN),
                         new GradingKey.Choice("B", "가짜 이유 B", "POS_ADV_ADJ", Cause.GRAMMAR),
@@ -101,13 +102,22 @@ class QuestionQueryDbTest {
     @DisplayName("[docs#172] 빈 DB에 Part 5의 유형 8개와 묶음 4개가 순서대로 있다")
     void 유형() {
         assertThat(questions.listTypes()).filteredOn(t -> t.group() != null)
-                .extracting(QuestionTypeInfo::part, QuestionTypeInfo::name, QuestionTypeInfo::sortOrder, t -> t.group().code(), t -> t.group().name())
+                .extracting(QuestionTypeInfo::part, QuestionTypeInfo::name, QuestionTypeInfo::sortOrder, t -> t.group().code(), t -> t.group().name(),
+                        t -> t.group().sortOrder())
                 .containsExactly(
-                        tuple(5, "품사", 1, "TG01", "품사·문장 구조"), tuple(5, "문장 구조", 2, "TG01", "품사·문장 구조"),
-                        tuple(5, "시제", 3, "TG02", "동사·준동사"), tuple(5, "준동사", 4, "TG02", "동사·준동사"),
-                        tuple(5, "전치사", 5, "TG03", "전치사·접속사"), tuple(5, "접속사", 6, "TG03", "전치사·접속사"),
-                        tuple(5, "문맥 어휘", 7, "TG04", "어휘·표현"), tuple(5, "관용 표현", 8, "TG04", "어휘·표현"));
+                        tuple(5, "품사", 1, "TG01", "품사·문장 구조", 1), tuple(5, "문장 구조", 2, "TG01", "품사·문장 구조", 1),
+                        tuple(5, "시제", 3, "TG02", "동사·준동사", 2), tuple(5, "준동사", 4, "TG02", "동사·준동사", 2),
+                        tuple(5, "전치사", 5, "TG03", "전치사·접속사", 3), tuple(5, "접속사", 6, "TG03", "전치사·접속사", 3),
+                        tuple(5, "문맥 어휘", 7, "TG04", "어휘·표현", 4), tuple(5, "관용 표현", 8, "TG04", "어휘·표현", 4));
         assertThat(questions.listTypes()).as("묶음이 없는 유형도 준다").extracting(QuestionTypeInfo::typeId).contains(type);
+    }
+
+    @Test
+    @DisplayName("[D02] 유형은 번호가 아니라 정한 순서대로 준다")
+    void 유형_순서() {
+        long first = rows.insert("question_type", "part", 5, "name", TestRows.unique(), "sort_order", 0);
+
+        assertThat(questions.listTypes()).extracting(QuestionTypeInfo::typeId).containsSubsequence(first, type);
     }
 
     @Test
