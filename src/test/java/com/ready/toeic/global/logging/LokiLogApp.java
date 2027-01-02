@@ -23,7 +23,7 @@ class LokiLogApp {
             MDC.put("email", "learner@example.com");
             log.atInfo().addKeyValue("event", LogEvent.STUDY_STARTED).addKeyValue("count", 20).log("학습을 시작함");
             log.warn("첫 줄\n{\"message\":\"지어낸 줄\"}");
-            log.error("처리하지 못한 오류", new IllegalStateException("learner@example.com", new IllegalArgumentException("정답은 B")));
+            log.error("처리하지 못한 오류", failure());
             Worker worker = app.getBean(Worker.class);
             worker.work("비동기 작업").join();
             MDC.clear();
@@ -40,6 +40,10 @@ class LokiLogApp {
                 Thread.sleep(100);
             }
         }
+    }
+
+    private static Exception failure() {
+        return new IllegalStateException("learner@example.com", new IllegalArgumentException("정답은 B"));
     }
 
     @Import({AsyncLogConfig.class, Worker.class})
