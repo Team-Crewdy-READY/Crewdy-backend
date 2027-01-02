@@ -3,6 +3,8 @@ package com.ready.toeic.global.error;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.apache.catalina.connector.ClientAbortException;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -76,6 +78,12 @@ class GlobalExceptionHandler {
         return invalid(List.of());
     }
 
+    /** Tomcat이 주소나 폼을 읽지 못했다. 깨졌으면 400, 너무 크면 413이다 */
+    @ExceptionHandler
+    ResponseEntity<ErrorBody> handle(InvalidParameterException e) {
+        return respond(e.getErrorCode(), HttpHeaders.EMPTY);
+    }
+
     @ExceptionHandler
     ResponseEntity<ErrorBody> handle(AuthenticationException e) {
         return respond(CommonErrorCode.UNAUTHENTICATED);
@@ -89,6 +97,11 @@ class GlobalExceptionHandler {
     /** 나머지. Spring이 4xx로 정한 것은 그 상태를 쓰고, 아니면 우리 오류다 */
     @ExceptionHandler
     ResponseEntity<ErrorBody> handle(Exception e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {   // JSON을 쓰던 중이면 여러 겹에 싸여 온다
+            if (cause instanceof ClientAbortException) {
+                return null;   // 상대가 끊어 답할 곳도 고칠 사람도 없다 (아키텍처 5장). 느려서 읽다 만 것은 Tomcat이 /error로 보내 400이 나간다
+            }
+        }
         if (e instanceof ErrorResponse spring && spring.getStatusCode().is4xxClientError()) {
             return respond(spring.getStatusCode().value(), spring.getHeaders());
         }
