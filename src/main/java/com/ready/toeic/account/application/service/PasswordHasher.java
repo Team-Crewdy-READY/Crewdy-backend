@@ -38,7 +38,12 @@ public class PasswordHasher {
     }
 
     public String hash(String password) {
-        return limited(() -> encoder.encode(password));
+        return limited(() -> encode(password));
+    }
+
+    /** 인증번호도 이것으로 저장한다. 6자리라 빠른 해시로는 DB를 본 사람이 바로 되찾는다. {@link #limited} 안에서 부른다 */
+    String encode(String secret) {
+        return encoder.encode(secret);
     }
 
     /** 계정이나 비밀번호가 없어 해시가 null이어도 똑같이 계산한다. 걸린 시간으로 가입한 이메일인지 드러나지 않는다 (D01). {@link #limited} 안에서 부른다 */

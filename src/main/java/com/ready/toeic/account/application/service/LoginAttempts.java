@@ -86,4 +86,9 @@ class LoginAttempts {
     void succeed(String email, String ip) {
         states.remove(new Key(email, ip));
     }
+
+    /** 비밀번호를 다시 정했으면 어느 IP에서든 막힘을 푼다 (D-098) */
+    void forget(String email) {
+        states.keySet().removeIf(key -> key.email.equals(email));
+    }
 }

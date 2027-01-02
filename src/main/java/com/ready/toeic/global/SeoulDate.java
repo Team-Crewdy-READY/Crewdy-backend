@@ -1,6 +1,7 @@
 package com.ready.toeic.global;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 
@@ -14,5 +15,9 @@ public final class SeoulDate {
 
     public static LocalDate today(Clock clock) {
         return clock.instant().atZone(SEOUL).toLocalDate();
+    }
+
+    public static Instant startOf(LocalDate day) {
+        return day.atStartOfDay(SEOUL).toInstant();
     }
 }

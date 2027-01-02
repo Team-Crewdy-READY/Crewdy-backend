@@ -134,6 +134,21 @@ class LoginAttemptsTest {
     }
 
     @Test
+    @DisplayName("[D-098] 비밀번호를 다시 정하면 그 이메일만 모든 IP에서 풀리고 처음부터 센다")
+    void 다시_정하면_풀린다() {
+        fail(5);
+        for (int i = 0; i < 5; i++) {
+            attempts.begin(EMAIL, "203.0.113.10");
+            attempts.begin("other@example.com", IP);
+        }
+        attempts.forget(EMAIL);
+        fail(4);
+        assertThat(attempts.begin(EMAIL, IP)).isEqualTo(Duration.ofMinutes(1));
+        assertThat(attempts.begin(EMAIL, "203.0.113.10")).isNull();
+        assertThatThrownBy(() -> attempts.begin("other@example.com", IP)).isInstanceOf(TooManyAttemptsException.class);
+    }
+
+    @Test
     @DisplayName("[개발규칙 5장] 한 IP에서는 지난 10분에 100번까지 받고, 막힌 요청은 세지 않으며, 다른 IP는 따로 센다")
     void IP마다_100번까지다() {
         attempts.countFrom(IP);
